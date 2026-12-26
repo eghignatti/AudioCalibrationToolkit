@@ -1,0 +1,21 @@
+# Servizio utente di ACT – Audio Calibration Toolkit: tiene accesa la correzione su ogni uscita che
+# ha un profilo in ~/.config/audio-calibration-toolkit/uscite/ e ci manda i suoni delle applicazioni.
+#
+# Lo mettono al suo posto il pacchetto o install.sh (@BINDIR@ = cartella dei programmi). Si accende
+# dalla finestra di ACT («Correzione sempre accesa») o con: systemctl --user enable --now act-engine
+# Messaggi: journalctl --user -u act-engine -f
+
+[Unit]
+Description=ACT – Audio Calibration Toolkit (correzione audio in tempo reale)
+Wants=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service
+# se PipeWire riparte, riparte anche ACT (i collegamenti a PipeWire si perdono)
+PartOf=pipewire.service
+
+[Service]
+ExecStart=@BINDIR@/act-engine serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=pipewire.service

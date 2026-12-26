@@ -1,0 +1,12 @@
+post_install() {
+  echo "Apri «ACT – Audio Calibration Toolkit». Per la correzione sempre accesa: l'interruttore nella"
+  echo "scheda Correzione, oppure  systemctl --user enable --now act-engine"
+}
+
+post_upgrade() {
+  echo "Se la correzione è accesa, per usare la versione nuova:  systemctl --user restart act-engine"
+}
+
+pre_remove() {
+  echo "Se la correzione è accesa, ogni utente la spegne con:  systemctl --user disable --now act-engine"
+}

@@ -1,0 +1,48 @@
+# Maintainer: eghignatti (https://github.com/eghignatti/AudioCalibrationToolkit)
+# Dal repo pubblico: makepkg -si
+# Da una copia locale: ACT_REPO=file:///percorso ACT_REF=branch=main makepkg -si
+pkgname=audio-calibration-toolkit
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Misura e corregge casse e cuffie su PipeWire, con elaborazione in tempo reale"
+arch=(x86_64)
+url="https://github.com/eghignatti/AudioCalibrationToolkit"
+license=(GPL-3.0-or-later MIT)
+depends=(glibc libgcc pipewire libglvnd libxkbcommon wayland hicolor-icon-theme)
+makedepends=(cargo clang git)
+optdepends=(
+  'wireplumber: spostamento automatico dei suoni sulla correzione'
+  'xdg-desktop-portal: selettori di file'
+)
+options=(!lto)
+install=act.install
+source=("act::git+${ACT_REPO:-$url.git}#${ACT_REF:-tag=v$pkgver}")
+sha256sums=(SKIP)
+
+prepare() {
+  cd act
+  export CARGO_HOME="$srcdir/cargo"
+  cargo fetch --locked
+}
+
+build() {
+  cd act
+  export CARGO_HOME="$srcdir/cargo" CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd act
+  export CARGO_HOME="$srcdir/cargo" CARGO_TARGET_DIR=target
+  cargo test --frozen
+}
+
+package() {
+  cd act
+  dist/installa.sh target/release /usr "$pkgdir"
+  install -d "$pkgdir/usr/lib/systemd/user"
+  sed 's#@BINDIR@#/usr/bin#' dist/systemd/act-engine.service > "$pkgdir/usr/lib/systemd/user/act-engine.service"
+  chmod 644 "$pkgdir/usr/lib/systemd/user/act-engine.service"
+  install -Dm644 dist/udev/70-act-dsp-tracks.rules "$pkgdir/usr/lib/udev/rules.d/70-act-dsp-tracks.rules"
+  install -Dm644 docs/uso.md "$pkgdir/usr/share/doc/$pkgname/uso.md"
+}

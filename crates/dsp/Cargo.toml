@@ -1,0 +1,12 @@
+[package]
+name = "act-dsp"
+description = "Blocchi DSP in tempo reale (nessuna allocazione nel percorso audio)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+act-core = { path = "../core" }
+realfft.workspace = true
+serde_json.workspace = true

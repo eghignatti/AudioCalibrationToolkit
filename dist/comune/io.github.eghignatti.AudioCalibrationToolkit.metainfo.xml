@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.eghignatti.AudioCalibrationToolkit</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>ACT – Audio Calibration Toolkit</name>
+  <summary>Measure and correct speakers and headphones on PipeWire</summary>
+  <summary xml:lang="it">Misura e corregge casse e cuffie su PipeWire</summary>
+  <developer id="io.github.eghignatti">
+    <name>eghignatti</name>
+  </developer>
+  <description>
+    <p>ACT measures your speakers with a microphone, computes a correction (parametric EQ, levels, delays, polarity) and applies it to everything you play, with its own real-time processing. The interface is in Italian.</p>
+    <p xml:lang="it">ACT misura le casse con un microfono, calcola la correzione (equalizzazione parametrica, livelli, ritardi, polarità) e la applica a tutto quello che ascolti, con un'elaborazione in tempo reale sua.</p>
+    <ul>
+      <li>Sweep measurements at several listening positions, or brown noise with a moving microphone</li>
+      <li xml:lang="it">Misure con sweep in più punti d'ascolto, o rumore marrone col microfono in movimento</li>
+      <li>One profile per output, switched automatically with the default device</li>
+      <li xml:lang="it">Un profilo per uscita, che cambia da solo col dispositivo predefinito</li>
+      <li>Import of EasyEffects equalizer presets, export to Equalizer APO, REW, CamillaDSP and miniDSP</li>
+      <li xml:lang="it">Importa gli equalizzatori di EasyEffects, esporta per Equalizer APO, REW, CamillaDSP e miniDSP</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.eghignatti.AudioCalibrationToolkit.desktop</launchable>
+  <url type="homepage">https://github.com/eghignatti/AudioCalibrationToolkit</url>
+  <url type="bugtracker">https://github.com/eghignatti/AudioCalibrationToolkit/issues</url>
+  <url type="vcs-browser">https://github.com/eghignatti/AudioCalibrationToolkit</url>
+  <provides>
+    <binary>act-audio</binary>
+    <binary>act-engine</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-24">
+      <description>
+        <p>First release.</p>
+        <p xml:lang="it">Prima versione.</p>
+      </description>
+    </release>
+  </releases>
+</component>

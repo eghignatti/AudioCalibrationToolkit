@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=ACT – Audio Calibration Toolkit
+GenericName=Room and headphone correction
+GenericName[it]=Correzione di stanza e cuffie
+Comment=Measure, correct and process your audio
+Comment[it]=Misura, corregge ed elabora l'audio
+Exec=act-audio
+Icon=io.github.eghignatti.AudioCalibrationToolkit
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=equalizer;room correction;calibration;measurement;PipeWire;
+Keywords[it]=equalizzatore;correzione;calibrazione;misura;stanza;PipeWire;
+StartupWMClass=io.github.eghignatti.AudioCalibrationToolkit

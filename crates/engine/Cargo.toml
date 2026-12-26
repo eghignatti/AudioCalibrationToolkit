@@ -1,0 +1,18 @@
+[package]
+name = "act-engine"
+description = "Servizio audio: nodi PipeWire, catena DSP, profili, misure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+act-core = { path = "../core" }
+act-dsp = { path = "../dsp" }
+act-session = { path = "../session" }
+act-extdsp = { path = "../extdsp" }
+pipewire = "0.10"
+rtrb = "0.4"
+libc = "0.2"
+hound.workspace = true
+serde_json.workspace = true

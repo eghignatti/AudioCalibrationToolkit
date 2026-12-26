@@ -1,0 +1,13 @@
+[package]
+name = "act-session"
+description = "Punti misurati, calcolo della correzione, verifica, profili, progetti, esportazione"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc = "0.2"
+act-core = { path = "../core" }
+act-dsp = { path = "../dsp" }
+zip = { version = "7.3.0", default-features = false, features = ["deflate"] }

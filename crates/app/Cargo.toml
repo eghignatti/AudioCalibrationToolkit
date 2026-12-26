@@ -1,0 +1,24 @@
+[package]
+name = "act-app"
+description = "Interfaccia di ACT: misura, correzione, ascolto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "act-audio"
+path = "src/main.rs"
+
+[dependencies]
+act-core = { path = "../core" }
+act-dsp = { path = "../dsp" }
+act-session = { path = "../session" }
+act-extdsp = { path = "../extdsp" }
+eframe = "0.32.3"
+egui_plot = "0.33.0"
+serde_json.workspace = true
+libc = "0.2"
+rfd = "0.17.2"
+# portale Background (avvio all'accesso in Flatpak); già presente come dipendenza di eframe
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }

@@ -1,0 +1,2 @@
+# the t.racks DSP 4x4 Mini Pro: accesso USB per l'utente della sessione (scheda «DSP esterno» di ACT)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0168", ATTRS{idProduct}=="0821", TAG+="uaccess"

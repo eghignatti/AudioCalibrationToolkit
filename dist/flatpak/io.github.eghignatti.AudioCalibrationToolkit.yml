@@ -1,0 +1,46 @@
+# Flatpak di ACT. Costruzione: dist/flatpak/costruisci.sh
+id: io.github.eghignatti.AudioCalibrationToolkit
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang, per i collegamenti Rust a PipeWire (bindgen)
+  - org.freedesktop.Sdk.Extension.llvm22
+command: act-audio
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # PipeWire diretto: uscite virtuali, misure, spostamento dei suoni
+  - --filesystem=xdg-run/pipewire-0
+  # import dei preset di EasyEffects, in sola lettura
+  - --filesystem=xdg-data/easyeffects:ro
+  - --filesystem=~/.var/app/com.github.wwmm.easyeffects/data/easyeffects:ro
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
+  env:
+    CARGO_HOME: /run/build/act/cargo
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+modules:
+  - name: act
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release --locked
+      - dist/installa.sh target/release /app
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .work
+          - privato
+          - .cargo-home
+          - .git
+          - .claude
+          - target
+          - CLAUDE.md
+          - NOTE-SUPERVISORE.md
+      # dipendenze di cargo, scaricate prima (dist/flatpak/dipendenze.py)
+      - cargo-sources.json
