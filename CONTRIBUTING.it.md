@@ -82,6 +82,14 @@ Una cosa per volta, con scritto cosa cambia, perché e come l'hai provata. Se ca
 [docs/uso.md](docs/uso.md) e [docs/usage.md](docs/usage.md). I contributi sono sotto GPL-3.0-or-later, come il resto; se porti codice altrui
 indica origine e licenza (compatibile) e aggiungi il testo in `LICENSES/`.
 
+## Pacchetti e versioni nuove
+
+GitHub costruisce il pacchetto Arch, l'archivio (su Debian 12, così gira anche su distribuzioni meno recenti) e
+il Flatpak: `.github/workflows/pacchetti.yml`, avviato a mano dalla pagina Actions, quando cambia `dist/`, o su
+un ramo `prova/…`. I file sono allegati all'esecuzione. Per una versione nuova chi mantiene il progetto scrive lo
+stesso numero in `Cargo.toml`, `dist/arch/PKGBUILD` e nel metainfo, poi manda l'etichetta `v<versione>`: i file
+finiscono in una bozza della pagina di rilascio, da controllare e pubblicare a mano.
+
 ## Da dove cominciare
 
 Più semplici:
@@ -92,7 +100,6 @@ Più semplici:
 
 Più impegnative:
 - compressore e volume costante (EBU R128) in `act-dsp`;
-- archivio compilato su una glibc vecchia, per le distribuzioni non recenti;
 - schede in profilo Pro Audio, microfono e casse su schede diverse: provate solo con dispositivi finti;
 - percorso guidato nella finestra per il sub con DSP proprio;
 - le voci aperte del metodo, in fondo a [docs/metodo.md](docs/metodo.md).

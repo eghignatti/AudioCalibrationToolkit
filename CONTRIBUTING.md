@@ -83,6 +83,14 @@ One thing at a time, saying what changes, why, and how you tested it. If the way
 the rest; if you bring in someone else's code, state its origin and (compatible) license and add the text to
 `LICENSES/`.
 
+## Packages and releases
+
+GitHub builds the Arch package, the archive (on Debian 12, so it also runs on less recent distributions) and
+the Flatpak: `.github/workflows/pacchetti.yml`, started by hand from the Actions page, when `dist/` changes, or
+on a `prova/…` branch. The files are attached to the run. For a release the maintainer sets the same version in
+`Cargo.toml`, `dist/arch/PKGBUILD` and the metainfo, then pushes the tag `v<version>`: the files end up in a
+draft release, to be checked and published by hand.
+
 ## Where to start
 
 Easier:
@@ -93,7 +101,6 @@ Easier:
 
 Harder:
 - compressor and constant volume (EBU R128) in `act-dsp`;
-- archive built on an old glibc, for distributions that are not recent;
 - cards in the Pro Audio profile, microphone and speakers on different cards: tested only with fake devices;
 - guided steps in the window for a sub with its own DSP;
 - the open items of the method, at the end of [docs/metodo.md](docs/metodo.md).

@@ -1,0 +1,131 @@
+# Costruisce pacchetto Arch, archivio e Flatpak.
+# Si avvia a mano (Actions → pacchetti → Run workflow), quando cambiano i file di distribuzione, sui rami
+# prova/** e con un'etichetta v*: in quel caso prepara anche la bozza della pagina di rilascio.
+name: pacchetti
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'prova/**']
+    tags: ['v*']
+    paths: ['dist/**', '.github/workflows/pacchetti.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pacchetti-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  versione:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Stesso numero di versione dappertutto
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          p=$(sed -n 's/^pkgver=//p' dist/arch/PKGBUILD)
+          echo "Cargo.toml $v, PKGBUILD $p, $GITHUB_REF"
+          [ "$v" = "$p" ]
+          grep -q "<release version=\"$v\"" dist/comune/*.metainfo.xml
+          case $GITHUB_REF in refs/tags/*) [ "$GITHUB_REF_NAME" = "v$v" ];; esac
+
+  arch:
+    needs: versione
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git rust clang pipewire libglvnd libxkbcommon wayland hicolor-icon-theme
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: makepkg (con le prove)
+        run: |
+          useradd -m costruttore
+          mkdir /tmp/arch && cp dist/arch/PKGBUILD dist/arch/act.install /tmp/arch/
+          chown -R costruttore /tmp/arch "$GITHUB_WORKSPACE"
+          cd /tmp/arch
+          runuser -u costruttore -- env ACT_REPO="file://$GITHUB_WORKSPACE" ACT_REF="commit=$GITHUB_SHA" makepkg
+      - name: Si installa e parte
+        run: |
+          rm -f /tmp/arch/*-debug-*
+          pacman -U --noconfirm /tmp/arch/*.pkg.tar.zst
+          act-engine devices --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch
+          path: /tmp/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  archivio:
+    needs: versione
+    runs-on: ubuntu-latest
+    # una glibc vecchia: il programma gira su questa distribuzione e su quelle più recenti
+    container: debian:12
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev binutils clang libclang-dev pkg-config libpipewire-0.3-dev
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - run: cargo build --locked --release
+      - run: mkdir pronto && dist/archivio/crea.sh target/release pronto
+      - name: Si installa, parte e si toglie
+        run: |
+          mkdir prova && tar -C prova --strip-components=1 -xzf pronto/*.tar.gz
+          cd prova
+          ./install.sh --system
+          /usr/local/bin/act-engine devices --help
+          ./install.sh --system --uninstall
+          test ! -e /usr/local/bin/act-engine
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archivio
+          path: pronto/*.tar.gz
+          if-no-files-found: error
+
+  flatpak:
+    needs: versione
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Strumenti
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak dbus
+          # senza, i recinti di Flatpak non partono sulle macchine di GitHub
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder org.freedesktop.Platform//26.08 \
+            org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+            org.freedesktop.Sdk.Extension.llvm22//26.08
+      - run: dbus-run-session -- dist/flatpak/costruisci.sh --install
+      - name: L'elenco delle dipendenze è aggiornato
+        run: git diff --exit-code dist/flatpak/cargo-sources.json
+      - name: Parte
+        run: dbus-run-session -- flatpak run --user --command=act-engine io.github.eghignatti.AudioCalibrationToolkit devices --help
+      - run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          mkdir pronto && cp target/flatpak/ACT.flatpak "pronto/audio-calibration-toolkit-$v-x86_64.flatpak"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak
+          path: pronto/*.flatpak
+          if-no-files-found: error
+
+  rilascio:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [arch, archivio, flatpak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: pronto
+          merge-multiple: true
+      - name: Bozza della pagina di rilascio (la pubblica chi mantiene il progetto)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd pronto && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes \
+            --title "ACT $GITHUB_REF_NAME" *
