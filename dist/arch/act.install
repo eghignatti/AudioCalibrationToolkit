@@ -1,12 +1,19 @@
+# messaggi: italiano se il sistema è in italiano, altrimenti inglese
+m() { case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in it|it[_.@]*) echo "$1";; *) echo "$2";; esac; }
+
 post_install() {
-  echo "Apri «ACT – Audio Calibration Toolkit». Per la correzione sempre accesa: l'interruttore nella"
-  echo "scheda Correzione, oppure  systemctl --user enable --now act-engine"
+  m "Apri «ACT – Audio Calibration Toolkit». Per la correzione sempre accesa: l'interruttore nella" \
+    "Open «ACT – Audio Calibration Toolkit». For the always-on correction: the switch in the"
+  m "scheda Correzione, oppure  systemctl --user enable --now act-engine" \
+    "Correction tab, or  systemctl --user enable --now act-engine"
 }
 
 post_upgrade() {
-  echo "Se la correzione è accesa, per usare la versione nuova:  systemctl --user restart act-engine"
+  m "Se la correzione è accesa, per usare la versione nuova:  systemctl --user restart act-engine" \
+    "If the correction is on, to use the new version:  systemctl --user restart act-engine"
 }
 
 pre_remove() {
-  echo "Se la correzione è accesa, ogni utente la spegne con:  systemctl --user disable --now act-engine"
+  m "Se la correzione è accesa, ogni utente la spegne con:  systemctl --user disable --now act-engine" \
+    "If the correction is on, each user turns it off with:  systemctl --user disable --now act-engine"
 }

@@ -8,6 +8,7 @@
 //! forma esatta di LSP non è verificata con una misura.
 
 use crate::filters::{Filter, Kind};
+use crate::{t, tr};
 use serde_json::Value;
 
 /// Equalizzatore letto da un preset.
@@ -47,19 +48,29 @@ fn band(b: &Value, k: usize, warn: &mut Vec<String>) -> Option<Filter> {
         "Hi-pass" => Kind::HighPass,
         "Notch" => Kind::Notch,
         x => {
-            warn.push(format!("banda {k}: tipo «{x}» non riprodotto, saltata"));
+            warn.push(t!(
+                "banda {k}: tipo «{x}» non riprodotto, saltata",
+                "band {k}: type «{x}» not reproduced, skipped"
+            ));
             return None;
         }
     };
     if !mode.is_empty() && !mode.contains("(BT)") {
-        warn.push(format!("banda {k}: modo «{mode}», letto come trasformata bilineare"));
+        warn.push(t!(
+            "banda {k}: modo «{mode}», letto come trasformata bilineare",
+            "band {k}: mode «{mode}», read as bilinear transform"
+        ));
     }
     if slope != "x1" {
-        warn.push(format!("banda {k}: pendenza {slope}, letta come x1"));
+        warn.push(t!(
+            "banda {k}: pendenza {slope}, letta come x1",
+            "band {k}: slope {slope}, read as x1"
+        ));
     }
     if matches!(kind, Kind::LowShelf | Kind::HighShelf) {
-        warn.push(format!(
-            "banda {k}: scaffale letto con pendenza S = 1 (il Q {q:.2} non conta)"
+        warn.push(t!(
+            "banda {k}: scaffale letto con pendenza S = 1 (il Q {q:.2} non conta)",
+            "band {k}: shelf read with slope S = 1 (Q {q:.2} is ignored)"
         ));
     }
     Some(Filter {
@@ -86,11 +97,11 @@ fn bands(side: &Value, n: usize, warn: &mut Vec<String>) -> Vec<Filter> {
 
 /// Legge un preset di EasyEffects (uscita o ingresso).
 pub fn parse_preset(text: &str) -> Result<EePreset, String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("JSON non valido: {e}"))?;
-    let root = v
-        .get("output")
-        .or_else(|| v.get("input"))
-        .ok_or("non è un preset di EasyEffects (manca «output»)")?;
+    let v: Value = serde_json::from_str(text).map_err(|e| t!("JSON non valido: {e}", "invalid JSON: {e}"))?;
+    let root = v.get("output").or_else(|| v.get("input")).ok_or(tr!(
+        "non è un preset di EasyEffects (manca «output»)",
+        "not an EasyEffects preset («output» is missing)"
+    ))?;
     let plugins: Vec<String> = root["plugins_order"]
         .as_array()
         .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
@@ -101,13 +112,13 @@ pub fn parse_preset(text: &str) -> Result<EePreset, String> {
         if !p.starts_with("equalizer") || eq.is_some() {
             // un effetto spento nel preset non conta
             if root[p.as_str()]["bypass"].as_bool() != Some(true) {
-                warnings.push(format!("effetto «{p}» non riprodotto"));
+                warnings.push(t!("effetto «{p}» non riprodotto", "effect «{p}» not reproduced"));
             }
             continue;
         }
         let e = &root[p.as_str()];
         if e["bypass"].as_bool() == Some(true) {
-            warnings.push(format!("«{p}» è escluso nel preset"));
+            warnings.push(t!("«{p}» è escluso nel preset", "«{p}» is bypassed in the preset"));
             continue;
         }
         let mut w = Vec::new();
@@ -119,10 +130,16 @@ pub fn parse_preset(text: &str) -> Result<EePreset, String> {
             left.clone()
         };
         if e["balance"].as_f64().is_some_and(|b| b != 0.0) {
-            w.push("bilanciamento non riprodotto".into());
+            w.push(tr!("bilanciamento non riprodotto", "balance not reproduced").into());
         }
         if e["pitch-left"].as_f64().is_some_and(|b| b != 0.0) || e["pitch-right"].as_f64().is_some_and(|b| b != 0.0) {
-            w.push("spostamento delle frequenze (pitch) non riprodotto".into());
+            w.push(
+                tr!(
+                    "spostamento delle frequenze (pitch) non riprodotto",
+                    "frequency shift (pitch) not reproduced"
+                )
+                .into(),
+            );
         }
         let gain_db = e["input-gain"].as_f64().unwrap_or(0.0) + e["output-gain"].as_f64().unwrap_or(0.0);
         w.dedup();

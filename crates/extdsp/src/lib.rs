@@ -21,6 +21,7 @@ pub mod device;
 pub mod hid;
 pub mod proto;
 
+use act_core::{t, tr};
 pub use config::{Band, Config, Input, OutSettings, Output, PeqType, Slope, Xover};
 pub use device::{Device, Error, Levels, Link, State};
 pub use proto::{Read, Write};
@@ -35,24 +36,30 @@ pub fn open() -> Result<Device<hid::Hidraw>, Error> {
 /// Stato in testo, per il terminale.
 pub fn describe(st: &State) -> String {
     let c = &st.config;
-    let mut s = format!(
+    let mut s = t!(
         "{} – preset attivo {} (nome nella configurazione «{}»)\npreset utente: {}\n",
+        "{} – active preset {} (name in the configuration «{}»)\nuser presets: {}\n",
         st.firmware,
         st.active_name(),
         c.name,
         st.used_presets().join(", ")
     );
     for (k, i) in c.inputs.iter().enumerate() {
-        s += &format!(
+        s += &t!(
             "ingresso {} «{}»: guadagno {:+.1} dB, polarità {}, gate {}\n",
+            "input {} «{}»: gain {:+.1} dB, polarity {}, gate {}\n",
             ["A", "B", "C", "D"][k],
             i.name,
             i.gain_db(),
-            if i.invert { "invertita" } else { "normale" },
-            if i.gate_threshold_db <= -90.0 {
-                "spento".to_string()
+            if i.invert {
+                tr!("invertita", "inverted")
             } else {
-                format!("soglia {:.1} dB", i.gate_threshold_db)
+                tr!("normale", "normal")
+            },
+            if i.gate_threshold_db <= -90.0 {
+                tr!("spento", "off").to_string()
+            } else {
+                t!("soglia {:.1} dB", "threshold {:.1} dB", i.gate_threshold_db)
             }
         );
     }
@@ -61,27 +68,36 @@ pub fn describe(st: &State) -> String {
             if x.active() {
                 format!("{:.1} Hz {}", x.hz(), x.slope.name())
             } else {
-                "escluso".into()
+                tr!("escluso", "off").into()
             }
         };
-        s += &format!(
+        s += &t!(
             "uscita {}{} «{}» da {}: guadagno {:+.1} dB, polarità {}, ritardo {:.3} ms ({} campioni)\n  passa-alto {}, passa-basso {}, compressore {}\n",
+            "output {}{} «{}» from {}: gain {:+.1} dB, polarity {}, delay {:.3} ms ({} samples)\n  high-pass {}, low-pass {}, compressor {}\n",
             k + 1,
             o.linked_to
-                .map(|m| format!(" (collegata alla {})", m + 1))
+                .map(|m| t!(" (collegata alla {})", " (linked to {})", m + 1))
                 .unwrap_or_default(),
             o.name,
             o.sources_text(),
             o.gain_db(),
-            if o.invert { "invertita" } else { "normale" },
+            if o.invert {
+                tr!("invertita", "inverted")
+            } else {
+                tr!("normale", "normal")
+            },
             o.delay_ms(),
             o.delay_samples,
             xo(&o.hpf),
             xo(&o.lpf),
             if o.compressor_on() {
-                format!("acceso (soglia {:+.1} dB)", o.comp_threshold_db)
+                t!(
+                    "acceso (soglia {:+.1} dB)",
+                    "on (threshold {:+.1} dB)",
+                    o.comp_threshold_db
+                )
             } else {
-                "spento".into()
+                tr!("spento", "off").into()
             }
         );
         let bands: Vec<String> = o
@@ -103,7 +119,7 @@ pub fn describe(st: &State) -> String {
         s += &format!(
             "  PEQ: {}\n",
             if bands.is_empty() {
-                "nessuna banda attiva".into()
+                tr!("nessuna banda attiva", "no active bands").into()
             } else {
                 bands.join("; ")
             }

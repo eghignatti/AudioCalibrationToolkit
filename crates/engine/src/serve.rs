@@ -27,6 +27,8 @@
 //! SIGTERM / Ctrl+C: rilascia i flussi spostati, ferma gli engine, toglie lo stato.
 
 use crate::pw::{Client, block_signals};
+use act_core::lingua::Testo;
+use act_core::{t, tr};
 use act_session::names::{is_act, sink_of, target_of};
 use act_session::{files, paths, process};
 use pipewire as pw;
@@ -143,7 +145,13 @@ fn scan(dir: &Path, bad: &mut BTreeMap<PathBuf, String>) -> BTreeMap<String, (Pa
             }
             Err(e) => {
                 if bad.get(&p) != Some(&e) {
-                    eprintln!("profilo non valido, uscita non gestita: {e}");
+                    eprintln!(
+                        "{}",
+                        t!(
+                            "profilo non valido, uscita non gestita: {e}",
+                            "invalid profile, output not managed: {e}"
+                        )
+                    );
                     bad.insert(p, e);
                 }
             }
@@ -174,7 +182,7 @@ fn spawn(out: &str, m: &Managed) -> Result<Child, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("engine per {out} non avviato: {e}"))?;
+        .map_err(|e| t!("engine per {out} non avviato: {e}", "engine for {out} not started: {e}"))?;
     // messaggi dell'engine con il nome dell'uscita davanti
     if let Some(err) = c.stderr.take() {
         let tag = out.to_string();
@@ -189,14 +197,23 @@ fn spawn(out: &str, m: &Managed) -> Result<Child, String> {
 
 fn stop(out: &str, c: &mut Child) {
     if !process::stop(c, Duration::from_secs(3)) {
-        eprintln!("engine per {out} non si chiude: fermato a forza");
+        eprintln!(
+            "{}",
+            t!(
+                "engine per {out} non si chiude: fermato a forza",
+                "engine for {out} does not close: killed"
+            )
+        );
     }
 }
 
 fn write_status(outs: &[String], ee: bool) {
     let v = serde_json::json!({ "uscite": outs, "easyeffects": ee });
     if let Err(e) = files::write_atomic(&paths::service_status(), v.to_string()) {
-        eprintln!("stato del servizio non scritto: {e}");
+        eprintln!(
+            "{}",
+            t!("stato del servizio non scritto: {e}", "service status not written: {e}")
+        );
     }
 }
 
@@ -210,7 +227,7 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
                 println!("act-engine serve [--no-follow] [--retry]\n\n{}", HELP);
                 return Ok(());
             }
-            x => return Err(format!("opzione sconosciuta: {x}")),
+            x => return Err(t!("opzione sconosciuta: {x}", "unknown option: {x}")),
         }
     }
     // un servizio solo: il blocco sul file resta finché il processo vive (chiuso da `exec`)
@@ -230,7 +247,7 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
 
 /// Aspetta 2 s prima di riprovare; falso se intanto arriva la richiesta di chiudere.
 fn wait_retry(why: &str) -> bool {
-    eprintln!("{why}: riprovo fra 2 s");
+    eprintln!("{}", t!("{why}: riprovo fra 2 s", "{why}: trying again in 2 s"));
     // SAFETY: SIGINT e SIGTERM sono già bloccati (`block_signals`); si aspettano qui
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -367,13 +384,20 @@ fn serve(follow: bool) -> Result<(), String> {
 
     let dir = paths::outputs_dir();
     eprintln!(
-        "servizio ACT acceso: profili in {}{}",
-        dir.display(),
-        if follow {
-            "; i suoni vanno sull'uscita ACT del dispositivo predefinito"
-        } else {
-            ""
-        }
+        "{}",
+        t!(
+            "servizio ACT acceso: profili in {}{}",
+            "ACT service on: profiles in {}{}",
+            dir.display(),
+            if follow {
+                tr!(
+                    "; i suoni vanno sull'uscita ACT del dispositivo predefinito",
+                    "; sounds go to the ACT output of the default device"
+                )
+            } else {
+                ""
+            }
+        )
     );
     let managed: Rc<RefCell<BTreeMap<String, Managed>>> = Rc::default();
     let stopping: Rc<RefCell<Option<Instant>>> = Rc::default();
@@ -406,7 +430,7 @@ fn serve(follow: bool) -> Result<(), String> {
                 if let Some(c) = &mut m.child {
                     stop(&out, c);
                 }
-                eprintln!("{out}: non più gestita");
+                eprintln!("{}", t!("{out}: non più gestita", "{out}: no longer managed"));
             }
             for (out, (file, channels)) in want {
                 let m = man.entry(out.clone()).or_insert_with(|| Managed {
@@ -435,7 +459,7 @@ fn serve(follow: bool) -> Result<(), String> {
                             m.fails + 1
                         };
                         let wait = Duration::from_secs((1u64 << m.fails.min(5)).min(30));
-                        eprintln!("{out}: engine uscito ({s}); riparte fra {} s", wait.as_secs());
+                        eprintln!("{}", t!("{out}: engine uscito ({s}); riparte fra {} s", "{out}: engine exited ({s}); restarting in {} s", wait.as_secs()));
                         m.child = None;
                         m.next = now + wait;
                     }
@@ -444,7 +468,7 @@ fn serve(follow: bool) -> Result<(), String> {
                 // engine sulla stessa uscita correggerebbero due volte
                 if m.child.is_none() && now >= m.next && st.borrow().serial_of(&sink_of(&out)).is_some() {
                     if m.fails == 0 {
-                        eprintln!("{out}: «ACT – {out}» c'è già, di un altro ACT acceso: aspetto che si chiuda");
+                        eprintln!("{}", t!("{out}: «ACT – {out}» c'è già, di un altro ACT acceso: aspetto che si chiuda", "{out}: «ACT – {out}» already exists, from another running ACT: waiting for it to close"));
                     }
                     m.fails = m.fails.max(1);
                     m.next = now + Duration::from_secs(2);
@@ -469,7 +493,7 @@ fn serve(follow: bool) -> Result<(), String> {
             let status = (man.keys().cloned().collect::<Vec<_>>(), ee);
             if last_status.borrow().as_ref() != Some(&status) {
                 if ee && !last_status.borrow().as_ref().is_some_and(|s| s.1) {
-                    eprintln!("EasyEffects è acceso: si prende i suoni delle applicazioni, che non passano da ACT");
+                    eprintln!("{}", t!("EasyEffects è acceso: si prende i suoni delle applicazioni, che non passano da ACT", "EasyEffects is running: it takes the sound of the applications, which does not go through ACT"));
                 }
                 write_status(&status.0, ee);
                 *last_status.borrow_mut() = Some(status);
@@ -511,7 +535,7 @@ fn serve(follow: bool) -> Result<(), String> {
         }
     }
     let _ = std::fs::remove_file(paths::service_status());
-    eprintln!("servizio ACT spento");
+    eprintln!("{}", t!("servizio ACT spento", "ACT service off"));
     r
 }
 
@@ -526,7 +550,13 @@ fn follow_default(s: &mut PwState, man: &BTreeMap<String, Managed>, last: &RefCe
         if s.serial_of(&base).is_some() {
             s.set_default(&base);
             s.configured = Some(base.clone());
-            eprintln!("uscita predefinita rimessa su {base} (l'uscita ACT la sceglie il servizio)");
+            eprintln!(
+                "{}",
+                t!(
+                    "uscita predefinita rimessa su {base} (l'uscita ACT la sceglie il servizio)",
+                    "default output set back to {base} (the service picks the ACT output)"
+                )
+            );
         }
     }
     let def = s.effective.clone().or_else(|| s.configured.clone());
@@ -540,11 +570,29 @@ fn follow_default(s: &mut PwState, man: &BTreeMap<String, Managed>, last: &RefCe
     if *last.borrow() != def_out {
         if let Some(d) = &def_out {
             if act_serial(s, d).is_some() {
-                eprintln!("uscita predefinita {d}: suoni su «ACT – {d}»");
+                eprintln!(
+                    "{}",
+                    t!(
+                        "uscita predefinita {d}: suoni su «ACT – {d}»",
+                        "default output {d}: sound on «ACT – {d}»"
+                    )
+                );
             } else if man.contains_key(d) {
-                eprintln!("uscita predefinita {d}: l'uscita ACT non è ancora pronta");
+                eprintln!(
+                    "{}",
+                    t!(
+                        "uscita predefinita {d}: l'uscita ACT non è ancora pronta",
+                        "default output {d}: the ACT output is not ready yet"
+                    )
+                );
             } else {
-                eprintln!("uscita predefinita {d}: senza ACT (nessun profilo)");
+                eprintln!(
+                    "{}",
+                    t!(
+                        "uscita predefinita {d}: senza ACT (nessun profilo)",
+                        "default output {d}: without ACT (no profile)"
+                    )
+                );
             }
         }
         *last.borrow_mut() = def_out.clone();
@@ -565,7 +613,13 @@ fn follow_default(s: &mut PwState, man: &BTreeMap<String, Managed>, last: &RefCe
                         let before = s.pinned.insert(id, n.to_string());
                         if before.as_deref() != Some(n) && !man.contains_key(n) {
                             let name = s.nodes.get(&id).map(|n| n.name.as_str()).unwrap_or_default();
-                            eprintln!("«{name}» mandato da altri su {n}: resta lì, senza ACT");
+                            eprintln!(
+                                "{}",
+                                t!(
+                                    "«{name}» mandato da altri su {n}: resta lì, senza ACT",
+                                    "«{name}» sent to {n} by something else: it stays there, without ACT"
+                                )
+                            );
                         }
                     }
                     _ => {}
@@ -619,7 +673,7 @@ fn follow_default(s: &mut PwState, man: &BTreeMap<String, Managed>, last: &RefCe
                     && (s.ours.contains_key(&id) || cur_name.as_deref().and_then(target_of).is_some())
                 {
                     s.set_target(id, None);
-                    eprintln!("«{name}» → predefinita");
+                    eprintln!("{}", t!("«{name}» → predefinita", "«{name}» → default"));
                 }
             }
         }
@@ -636,8 +690,15 @@ fn release_all(s: &mut PwState) {
     }
 }
 
-const HELP: &str = "Tiene accesa la correzione su ogni uscita che ha un profilo in
+const HELP: Testo = Testo(
+    "Tiene accesa la correzione su ogni uscita che ha un profilo in
 ~/.config/audio-calibration-toolkit/uscite/ (uno per uscita, scritto dalla GUI): per ognuna
 l'uscita «ACT – <uscita>». Come EasyEffects: la predefinita resta il dispositivo che scegli, e i
 suoni delle applicazioni vanno sull'uscita ACT di quel dispositivo (--no-follow per non spostarli);
-quando il servizio si ferma tornano al dispositivo.";
+quando il servizio si ferma tornano al dispositivo.",
+    "Keeps the correction on for every output that has a profile in
+~/.config/audio-calibration-toolkit/uscite/ (one per output, written by the window): each one gets
+the output «ACT – <output>». Like EasyEffects: the default stays the device you choose, and the
+sound of the applications goes to the ACT output of that device (--no-follow not to move it);
+when the service stops it goes back to the device.",
+);

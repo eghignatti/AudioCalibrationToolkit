@@ -4,7 +4,9 @@
 //! Il DSP si apre in un thread solo mentre la scheda è visibile e si chiude appena la si lascia,
 //! così resta libero per il programma del produttore.
 
-use crate::plot::WARN;
+use crate::stile::{self, Aiuto};
+use act_core::lingua::Testo;
+use act_core::{t, tr};
 use act_extdsp::proto::{LEVEL_CLIP, level_db};
 use act_extdsp::{Levels, State, Xover};
 use eframe::egui;
@@ -22,6 +24,13 @@ const POLL: Duration = Duration::from_millis(150);
 const METER_LO: f64 = -60.0;
 const METER_HI: f64 = 12.0;
 
+const ABOUT: Testo = Testo(
+    "the t.racks DSP 4x4 Mini / Mini Pro via USB\nPer ora ACT lo legge soltanto: non cambia niente. Mentre questa \
+     scheda è aperta il DSP è occupato da ACT: per usare il programma del produttore passa a un'altra scheda.",
+    "the t.racks DSP 4x4 Mini / Mini Pro via USB\nFor now ACT only reads it: it changes nothing. While this tab is \
+     open the DSP is in use by ACT: to use the manufacturer's program, switch to another tab.",
+);
+
 enum Cmd {
     Reread,
 }
@@ -29,7 +38,8 @@ enum Cmd {
 enum Msg {
     State(Box<State>),
     Levels(Levels),
-    Error(String),
+    /// Testo, e se manca il permesso sul dispositivo.
+    Error(String, bool),
 }
 
 struct Worker {
@@ -49,11 +59,18 @@ impl Drop for Worker {
     }
 }
 
+/// L'errore per la finestra; il permesso si riconosce dal tipo (il testo cambia con la lingua).
+fn failure(e: &act_extdsp::Error) -> Msg {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    let denied = matches!(e, act_extdsp::Error::Io(x) if matches!(x.kind(), PermissionDenied | NotFound));
+    Msg::Error(e.to_string(), denied)
+}
+
 fn run(ctx: egui::Context, rx: Receiver<Cmd>, tx: Sender<Msg>) {
     let mut dev = match act_extdsp::open() {
         Ok(d) => d,
         Err(e) => {
-            let _ = tx.send(Msg::Error(e.to_string()));
+            let _ = tx.send(failure(&e));
             ctx.request_repaint();
             return;
         }
@@ -64,7 +81,7 @@ fn run(ctx: egui::Context, rx: Receiver<Cmd>, tx: Sender<Msg>) {
                 let _ = tx.send(Msg::State(Box::new(s)));
             }
             Err(e) => {
-                let _ = tx.send(Msg::Error(e.to_string()));
+                let _ = tx.send(failure(&e));
                 ctx.request_repaint();
                 return;
             }
@@ -83,7 +100,7 @@ fn run(ctx: egui::Context, rx: Receiver<Cmd>, tx: Sender<Msg>) {
                     }
                 }
                 Err(e) => {
-                    let _ = tx.send(Msg::Error(e.to_string()));
+                    let _ = tx.send(failure(&e));
                     ctx.request_repaint();
                     return;
                 }
@@ -100,7 +117,7 @@ pub struct Panel {
     levels: Option<Levels>,
     /// Picchi trattenuti per i misuratori (dB, istante).
     peaks: [(f64, Option<Instant>); 8],
-    error: Option<String>,
+    error: Option<(String, bool)>,
     /// Il thread è finito (con errore): si riparte solo con «Riprova».
     stopped: bool,
     show_all: bool,
@@ -140,8 +157,8 @@ impl Panel {
                         self.last_state = Some(Instant::now());
                     }
                     Msg::Levels(l) => self.levels = Some(l),
-                    Msg::Error(e) => {
-                        self.error = Some(e);
+                    Msg::Error(e, denied) => {
+                        self.error = Some((e, denied));
                         self.levels = None;
                         ended = true;
                     }
@@ -160,24 +177,27 @@ impl Panel {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading("DSP esterno del sub");
-        ui.label(
-            RichText::new(
-                "the t.racks DSP 4x4 Mini / Mini Pro collegato via USB. Per ora ACT lo legge soltanto: non cambia niente. \
-                 Mentre questa scheda è aperta il DSP è occupato da ACT: per usare il programma del produttore passa a un'altra scheda.",
-            )
-            .small(),
-        );
-        ui.add_space(6.0);
         ui.horizontal(|ui| {
+            stile::sezione(ui, tr!("DSP esterno del sub", "External subwoofer DSP"), ABOUT.s());
             if self.stopped {
-                if ui.button("Riprova").clicked() {
+                if ui
+                    .button(tr!("Riprova", "Retry"))
+                    .aiuto(tr!("Prova di nuovo ad aprire il DSP", "Try to open the DSP again"))
+                    .clicked()
+                {
                     self.stopped = false;
                     self.error = None;
                 }
-            } else if ui
-                .add_enabled(self.worker.is_some(), egui::Button::new("Rileggi"))
-                .clicked()
+            } else if stile::icona(
+                ui,
+                self.worker.is_some(),
+                "⟲",
+                tr!(
+                    "Rileggi\nLegge di nuovo tutta la configurazione del DSP",
+                    "Read again\nReads the whole DSP configuration again"
+                ),
+            )
+            .clicked()
             {
                 if let Some(w) = &self.worker {
                     let _ = w.tx.send(Cmd::Reread);
@@ -185,22 +205,31 @@ impl Panel {
             }
             if self.worker.is_some() && self.state.is_none() {
                 ui.spinner();
-                ui.label("lettura del DSP…");
+                ui.label(stile::tenue(tr!("lettura del DSP…", "reading the DSP…")));
             } else if let (Some(t), false) = (self.last_state, self.stopped) {
-                ui.label(RichText::new(format!("letto {:.0} s fa", t.elapsed().as_secs_f64())).small());
+                ui.label(stile::tenue(t!(
+                    "letto {:.0} s fa",
+                    "read {:.0} s ago",
+                    t.elapsed().as_secs_f64()
+                )));
             }
         });
-        if let Some(e) = &self.error {
-            ui.colored_label(WARN, format!("⚠ {e}"));
-            if e.contains("udev") {
+        if let Some((e, denied)) = &self.error {
+            stile::riga_avviso(ui, e, "");
+            if *denied {
                 if act_session::paths::in_flatpak() {
-                    ui.label(format!(
-                        "In Flatpak serve anche il permesso sui dispositivi, poi riapri ACT: \
-                         flatpak override --user --device=all {}",
+                    ui.label(t!(
+                        "In Flatpak serve anche il permesso sui dispositivi, poi riapri ACT: flatpak override --user \
+                         --device=all {}",
+                        "In Flatpak the permission on devices is needed too, then reopen ACT: flatpak override \
+                         --user --device=all {}",
                         act_session::paths::APP_ID
                     ));
                 }
-                ui.label("Per dare ad ACT l'accesso al DSP (una volta sola; poi ricollega il DSP):");
+                ui.label(tr!(
+                    "Per dare ad ACT l'accesso al DSP (una volta sola; poi ricollega il DSP):",
+                    "To give ACT access to the DSP (only once; then reconnect the DSP):"
+                ));
                 let mut cmd = UDEV_CMD.to_string();
                 ui.add(
                     egui::TextEdit::multiline(&mut cmd)
@@ -212,103 +241,140 @@ impl Panel {
         }
         let Some(st) = &self.state else { return };
         let c = &st.config;
-        ui.add_space(4.0);
-        ui.label(format!(
-            "{} · preset attivo {} · nome nella configurazione «{}»",
-            st.firmware,
-            st.active_name(),
-            c.name
-        ));
-        ui.label(RichText::new(format!("preset utente salvati: {}", st.used_presets().join(", "))).small());
-        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Preset {}", st.active_name()));
+            ui.label(stile::tenue(t!(
+                "configurazione «{}» · {} · salvati: {}",
+                "configuration «{}» · {} · saved: {}",
+                c.name,
+                st.firmware,
+                st.used_presets().join(", ")
+            )));
+        });
+        gap(ui);
 
         // livelli
-        ui.label(RichText::new("Livelli").strong()).on_hover_text(
-            "dB come nel programma del produttore: 0 ≈ 0 dBu; «Clip» da +11. Le uscite sono dopo filtri, PEQ e guadagno.",
+        stile::sezione(
+            ui,
+            tr!("Livelli", "Levels"),
+            tr!(
+                "Livelli in tempo reale\nIn dB come nel programma del produttore: 0 ≈ 0 dBu, «Clip» da +11. Le \
+                 uscite sono dopo filtri, PEQ e guadagno.",
+                "Levels in real time\nIn dB as in the manufacturer's program: 0 ≈ 0 dBu, «Clip» from +11. The \
+                 outputs are after filters, PEQ and gain."
+            ),
         );
         let lv = self.levels.unwrap_or_default();
         let vals: Vec<u32> = lv.inputs.iter().chain(lv.outputs.iter()).copied().collect();
-        egui::Grid::new("dsp_livelli")
-            .num_columns(3)
-            .spacing([10.0, 3.0])
-            .show(ui, |ui| {
-                for (k, &v) in vals.iter().enumerate() {
-                    let name = if k < 4 {
-                        format!("ingresso {}", ["A", "B", "C", "D"][k])
-                    } else {
-                        format!("uscita {}", k - 3)
-                    };
-                    ui.label(name);
-                    let db = if v == 0 { METER_LO } else { level_db(v).max(METER_LO) };
-                    let (pk, t) = &mut self.peaks[k];
-                    if t.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) || db > *pk {
-                        *pk = db;
-                        *t = Some(Instant::now());
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 40.0;
+            for (id, group) in [("dsp_livelli_in", 0..4), ("dsp_livelli_out", 4..vals.len())] {
+                egui::Grid::new(id).num_columns(3).spacing([10.0, 4.0]).show(ui, |ui| {
+                    for k in group {
+                        let v = vals[k];
+                        let name = if k < 4 {
+                            t!("ingresso {}", "input {}", ["A", "B", "C", "D"][k])
+                        } else {
+                            t!("uscita {}", "output {}", k - 3)
+                        };
+                        ui.label(RichText::new(name).weak());
+                        let db = if v == 0 { METER_LO } else { level_db(v).max(METER_LO) };
+                        let (pk, t) = &mut self.peaks[k];
+                        if t.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) || db > *pk {
+                            *pk = db;
+                            *t = Some(Instant::now());
+                        }
+                        meter(ui, db, *pk, v >= LEVEL_CLIP, k >= 4 && lv.limiting >> (k - 4) & 1 == 1);
+                        // larghezza fissa: i numeri che cambiano non spostano le colonne
+                        ui.allocate_ui(egui::vec2(64.0, 18.0), |ui| {
+                            ui.set_width(64.0);
+                            ui.label(if v == 0 {
+                                "–".to_string()
+                            } else {
+                                format!("{:+.1} dB", level_db(v))
+                            });
+                        });
+                        ui.end_row();
                     }
-                    meter(ui, db, *pk, v >= LEVEL_CLIP, k >= 4 && lv.limiting >> (k - 4) & 1 == 1);
-                    ui.label(if v == 0 {
-                        "—".to_string()
-                    } else {
-                        format!("{:+.1} dB", level_db(v))
-                    });
-                    ui.end_row();
-                }
-            });
-        ui.add_space(8.0);
+                });
+            }
+        });
+        gap(ui);
 
         // uscite
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Uscite").strong());
-            ui.checkbox(&mut self.show_all, "mostra anche quelle senza ingressi");
+            stile::sezione(ui, tr!("Uscite", "Outputs"), "");
+            ui.checkbox(&mut self.show_all, tr!("anche senza ingressi", "also without inputs"))
+                .aiuto(tr!(
+                    "Mostra anche le uscite a cui non arriva nessun ingresso",
+                    "Also show the outputs that no input reaches"
+                ));
         });
         let xo = |x: &Xover| {
             if x.active() {
                 format!("{:.1} Hz {}", x.hz(), x.slope.name())
             } else {
-                "escluso".into()
+                tr!("escluso", "off").into()
             }
         };
-        egui::Grid::new("dsp_uscite")
-            .striped(true)
-            .num_columns(8)
-            .spacing([14.0, 4.0])
-            .show(ui, |ui| {
-                for h in [
-                    "Uscita",
-                    "Ingressi",
-                    "Guadagno",
-                    "Ritardo",
-                    "Polarità",
-                    "Passa-alto",
-                    "Passa-basso",
-                    "Compressore",
-                ] {
-                    ui.label(RichText::new(h).strong());
-                }
-                ui.end_row();
-                for (k, o) in c.outputs.iter().enumerate() {
-                    if o.sources == 0 && !self.show_all {
-                        continue;
+        egui::ScrollArea::horizontal().id_salt("dsp_uscite").show(ui, |ui| {
+            egui::Grid::new("dsp_uscite")
+                .num_columns(8)
+                .min_row_height(20.0)
+                .spacing([24.0, 4.0])
+                .show(ui, |ui| {
+                    for h in [
+                        tr!("Uscita", "Output"),
+                        tr!("Ingressi", "Inputs"),
+                        tr!("Guadagno", "Gain"),
+                        tr!("Ritardo", "Delay"),
+                        tr!("Polarità", "Polarity"),
+                        tr!("Passa-alto", "High-pass"),
+                        tr!("Passa-basso", "Low-pass"),
+                        tr!("Compressore", "Compressor"),
+                    ] {
+                        ui.label(stile::tenue(h));
                     }
-                    let l = ui.label(format!("{} «{}»", k + 1, o.name));
-                    if let Some(m) = o.linked_to {
-                        l.on_hover_text(format!("collegata all'uscita {}: segue le sue regolazioni", m + 1));
-                    }
-                    ui.label(o.sources_text());
-                    ui.label(format!("{:+.1} dB", o.gain_db()));
-                    ui.label(format!("{:.3} ms", o.delay_ms()))
-                        .on_hover_text(format!("{} campioni a 48 kHz", o.delay_samples));
-                    ui.label(if o.invert { "invertita" } else { "normale" });
-                    ui.label(xo(&o.hpf));
-                    ui.label(xo(&o.lpf));
-                    ui.label(if o.compressor_on() {
-                        format!("acceso, soglia {:+.1} dB", o.comp_threshold_db)
-                    } else {
-                        "spento".into()
-                    });
                     ui.end_row();
-                }
-            });
+                    for (k, o) in c.outputs.iter().enumerate() {
+                        if o.sources == 0 && !self.show_all {
+                            continue;
+                        }
+                        let l = ui.label(format!("{} «{}»", k + 1, o.name));
+                        if let Some(m) = o.linked_to {
+                            l.aiuto(&t!(
+                                "Collegata all'uscita {}: segue le sue regolazioni",
+                                "Linked to output {}: follows its settings",
+                                m + 1
+                            ));
+                        }
+                        ui.label(o.sources_text());
+                        ui.label(format!("{:+.1} dB", o.gain_db()));
+                        ui.label(format!("{:.3} ms", o.delay_ms())).aiuto(&t!(
+                            "{} campioni a 48 kHz",
+                            "{} samples at 48 kHz",
+                            o.delay_samples
+                        ));
+                        ui.label(if o.invert {
+                            tr!("invertita", "inverted")
+                        } else {
+                            tr!("normale", "normal")
+                        });
+                        ui.label(xo(&o.hpf));
+                        ui.label(xo(&o.lpf));
+                        ui.label(if o.compressor_on() {
+                            t!(
+                                "acceso, soglia {:+.1} dB",
+                                "on, threshold {:+.1} dB",
+                                o.comp_threshold_db
+                            )
+                        } else {
+                            tr!("spento", "off").into()
+                        });
+                        ui.end_row();
+                    }
+                });
+        });
         ui.add_space(6.0);
         for (k, o) in c.outputs.iter().enumerate() {
             if o.sources == 0 && !self.show_all {
@@ -330,38 +396,48 @@ impl Panel {
                     )
                 })
                 .collect();
-            ui.label(format!(
+            ui.label(t!(
                 "PEQ uscita {}{}: {}",
+                "PEQ output {}{}: {}",
                 k + 1,
                 o.linked_to
-                    .map(|m| format!(" (= uscita {})", m + 1))
+                    .map(|m| t!(" (= uscita {})", " (= output {})", m + 1))
                     .unwrap_or_default(),
                 if bands.is_empty() {
-                    "nessuna banda attiva".into()
+                    tr!("nessuna banda attiva", "no active band").into()
                 } else {
                     bands.join(" · ")
                 }
             ));
         }
-        ui.add_space(8.0);
-        ui.label(RichText::new("Ingressi").strong());
+        gap(ui);
+        stile::sezione(ui, tr!("Ingressi", "Inputs"), "");
         egui::Grid::new("dsp_ingressi")
-            .striped(true)
             .num_columns(4)
-            .spacing([14.0, 4.0])
+            .min_row_height(20.0)
+            .spacing([24.0, 4.0])
             .show(ui, |ui| {
-                for h in ["Ingresso", "Guadagno", "Polarità", "Gate"] {
-                    ui.label(RichText::new(h).strong());
+                for h in [
+                    tr!("Ingresso", "Input"),
+                    tr!("Guadagno", "Gain"),
+                    tr!("Polarità", "Polarity"),
+                    "Gate",
+                ] {
+                    ui.label(stile::tenue(h));
                 }
                 ui.end_row();
                 for (k, i) in c.inputs.iter().enumerate() {
                     ui.label(format!("{} «{}»", ["A", "B", "C", "D"][k], i.name));
                     ui.label(format!("{:+.1} dB", i.gain_db()));
-                    ui.label(if i.invert { "invertita" } else { "normale" });
-                    ui.label(if i.gate_threshold_db <= -90.0 {
-                        "spento".to_string()
+                    ui.label(if i.invert {
+                        tr!("invertita", "inverted")
                     } else {
-                        format!("soglia {:.1} dB", i.gate_threshold_db)
+                        tr!("normale", "normal")
+                    });
+                    ui.label(if i.gate_threshold_db <= -90.0 {
+                        tr!("spento", "off").to_string()
+                    } else {
+                        t!("soglia {:.1} dB", "threshold {:.1} dB", i.gate_threshold_db)
                     });
                     ui.end_row();
                 }
@@ -369,11 +445,18 @@ impl Panel {
     }
 }
 
+/// Stacco fra due sezioni.
+fn gap(ui: &mut egui::Ui) {
+    ui.add_space(6.0);
+    ui.separator();
+    ui.add_space(6.0);
+}
+
 /// Barra di livello con picco trattenuto.
 fn meter(ui: &mut egui::Ui, db: f64, peak: f64, clip: bool, limiting: bool) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, 12.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(230.0, 10.0), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 2.0, Color32::from_gray(40));
+    p.rect_filled(rect, 3.0, stile::incavo(ui));
     let x = |v: f64| rect.left() + rect.width() * (((v - METER_LO) / (METER_HI - METER_LO)).clamp(0.0, 1.0) as f32);
     let col = if clip {
         Color32::from_rgb(0xd0, 0x30, 0x30)
@@ -393,13 +476,13 @@ fn meter(ui: &mut egui::Ui, db: f64, peak: f64, clip: bool, limiting: bool) {
         let px = x(peak);
         p.line_segment(
             [egui::pos2(px, rect.top()), egui::pos2(px, rect.bottom())],
-            (2.0, Color32::from_gray(220)),
+            (2.0, ui.visuals().strong_text_color()),
         );
     }
     // 0 dB
     p.line_segment(
         [egui::pos2(x(0.0), rect.top()), egui::pos2(x(0.0), rect.bottom())],
-        (1.0, Color32::from_gray(120)),
+        (1.0, ui.visuals().weak_text_color()),
     );
     if limiting {
         p.text(
@@ -407,7 +490,7 @@ fn meter(ui: &mut egui::Ui, db: f64, peak: f64, clip: bool, limiting: bool) {
             egui::Align2::LEFT_CENTER,
             "lim",
             egui::FontId::proportional(10.0),
-            WARN,
+            stile::avviso(ui),
         );
     }
 }

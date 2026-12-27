@@ -8,6 +8,7 @@
 //! nessuna lettura lo riporta), quindi qui non c'è.
 
 use crate::proto::{delay_ms, freq_hz, gain_db, peq_gain_db, q_value};
+use act_core::{t, tr};
 
 pub const IMAGE_LEN: usize = 450;
 const INPUT_AT: usize = 16;
@@ -81,17 +82,17 @@ impl Slope {
 
     pub fn name(self) -> &'static str {
         match self {
-            Slope::Bypass => "escluso",
-            Slope::Bw6 => "Butterworth 6 dB/ott",
-            Slope::Bl6 => "Bessel 6 dB/ott",
-            Slope::Bw12 => "Butterworth 12 dB/ott",
-            Slope::Bl12 => "Bessel 12 dB/ott",
-            Slope::Lr12 => "Linkwitz-Riley 12 dB/ott",
-            Slope::Bw18 => "Butterworth 18 dB/ott",
-            Slope::Bl18 => "Bessel 18 dB/ott",
-            Slope::Bw24 => "Butterworth 24 dB/ott",
-            Slope::Bl24 => "Bessel 24 dB/ott",
-            Slope::Lr24 => "Linkwitz-Riley 24 dB/ott",
+            Slope::Bypass => tr!("escluso", "off"),
+            Slope::Bw6 => tr!("Butterworth 6 dB/ott", "Butterworth 6 dB/oct"),
+            Slope::Bl6 => tr!("Bessel 6 dB/ott", "Bessel 6 dB/oct"),
+            Slope::Bw12 => tr!("Butterworth 12 dB/ott", "Butterworth 12 dB/oct"),
+            Slope::Bl12 => tr!("Bessel 12 dB/ott", "Bessel 12 dB/oct"),
+            Slope::Lr12 => tr!("Linkwitz-Riley 12 dB/ott", "Linkwitz-Riley 12 dB/oct"),
+            Slope::Bw18 => tr!("Butterworth 18 dB/ott", "Butterworth 18 dB/oct"),
+            Slope::Bl18 => tr!("Bessel 18 dB/ott", "Bessel 18 dB/oct"),
+            Slope::Bw24 => tr!("Butterworth 24 dB/ott", "Butterworth 24 dB/oct"),
+            Slope::Bl24 => tr!("Bessel 24 dB/ott", "Bessel 24 dB/oct"),
+            Slope::Lr24 => tr!("Linkwitz-Riley 24 dB/ott", "Linkwitz-Riley 24 dB/oct"),
         }
     }
 }
@@ -125,13 +126,13 @@ impl PeqType {
 
     pub fn name(self) -> &'static str {
         match self {
-            PeqType::Peak => "campana",
-            PeqType::LowShelf => "scaffale basso",
-            PeqType::HighShelf => "scaffale alto",
-            PeqType::LowPass => "passa-basso",
-            PeqType::HighPass => "passa-alto",
-            PeqType::AllPass1 => "passa-tutto 1° ord.",
-            PeqType::AllPass2 => "passa-tutto 2° ord.",
+            PeqType::Peak => tr!("campana", "bell"),
+            PeqType::LowShelf => tr!("scaffale basso", "low shelf"),
+            PeqType::HighShelf => tr!("scaffale alto", "high shelf"),
+            PeqType::LowPass => tr!("passa-basso", "low-pass"),
+            PeqType::HighPass => tr!("passa-alto", "high-pass"),
+            PeqType::AllPass1 => tr!("passa-tutto 1° ord.", "all-pass 1st ord."),
+            PeqType::AllPass2 => tr!("passa-tutto 2° ord.", "all-pass 2nd ord."),
         }
     }
 }
@@ -263,7 +264,11 @@ impl Output {
             .filter(|(i, _)| self.sources >> i & 1 == 1)
             .map(|(_, n)| *n)
             .collect();
-        if s.is_empty() { "nessuno".into() } else { s.join("+") }
+        if s.is_empty() {
+            tr!("nessuno", "none").into()
+        } else {
+            s.join("+")
+        }
     }
 
     pub fn compressor_on(&self) -> bool {
@@ -290,10 +295,18 @@ fn text(b: &[u8]) -> String {
 impl Config {
     pub fn parse(img: &[u8]) -> Result<Config, String> {
         if img.len() < IMAGE_LEN {
-            return Err(format!("configurazione di {} byte invece di {IMAGE_LEN}", img.len()));
+            return Err(t!(
+                "configurazione di {} byte invece di {IMAGE_LEN}",
+                "configuration of {} bytes instead of {IMAGE_LEN}",
+                img.len()
+            ));
         }
         if img[0..2] != [0xff, 0xff] {
-            return Err("configurazione senza il segno iniziale ff ff".into());
+            return Err(tr!(
+                "configurazione senza il segno iniziale ff ff",
+                "configuration without the ff ff start mark"
+            )
+            .into());
         }
         let inputs = (0..4)
             .map(|k| {
@@ -313,7 +326,13 @@ impl Config {
         let mut outputs = Vec::new();
         for k in 0..4 {
             let b = block(k);
-            let slope = |raw: u8| Slope::from_raw(raw).ok_or(format!("uscita {}: pendenza sconosciuta {raw}", k + 1));
+            let slope = |raw: u8| {
+                Slope::from_raw(raw).ok_or(t!(
+                    "uscita {}: pendenza sconosciuta {raw}",
+                    "output {}: unknown slope {raw}",
+                    k + 1
+                ))
+            };
             let linked_to = if link_mask(k) == 0 { master(k) } else { None };
             let mask = img[PEQ_BYPASS_AT + linked_to.unwrap_or(k)];
             let peq = std::array::from_fn(|j| {

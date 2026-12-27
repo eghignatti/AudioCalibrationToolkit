@@ -17,6 +17,7 @@
 use crate::graph::{BassConfig, ChannelConfig, GraphConfig};
 use act_core::filters::{Filter, Kind};
 use act_core::measure::{b64_to_f32, f32_to_b64};
+use act_core::{t, tr};
 use serde_json::{Value, json};
 
 /// Un profilo: configurazione del grafo con i nomi delle uscite (posizioni PipeWire).
@@ -74,29 +75,33 @@ impl Profile {
     pub fn from_json(text: &str) -> Result<Profile, String> {
         let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if v["act"] != "profilo" {
-            return Err("non è un profilo di ACT".into());
+            return Err(tr!("non è un profilo di ACT", "not an ACT profile").into());
         }
         if v["versione"].as_u64() != Some(1) {
-            return Err(format!("versione {} non conosciuta", v["versione"]));
+            return Err(t!("versione {} non conosciuta", "unknown version {}", v["versione"]));
         }
-        let num = |x: &Value, k: &str| x[k].as_f64().ok_or(format!("manca {k}"));
+        let num = |x: &Value, k: &str| x[k].as_f64().ok_or(t!("manca {k}", "missing {k}"));
         let mut outputs = Vec::new();
         let mut channels = Vec::new();
-        for o in v["uscite"].as_array().ok_or("mancano le uscite")? {
+        for o in v["uscite"]
+            .as_array()
+            .ok_or(tr!("mancano le uscite", "outputs missing"))?
+        {
             outputs.push(o["nome"].as_str().unwrap_or("").to_string());
             let mut filters = Vec::new();
             for f in o["filtri"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
                 let t = f["tipo"].as_str().unwrap_or("");
                 filters.push(Filter {
                     on: f["on"].as_bool().unwrap_or(true),
-                    kind: Kind::from_roomcurve(t).ok_or(format!("tipo di filtro sconosciuto: {t}"))?,
+                    kind: Kind::from_roomcurve(t)
+                        .ok_or(t!("tipo di filtro sconosciuto: {t}", "unknown filter type: {t}"))?,
                     f: num(f, "f")?,
                     q: num(f, "q")?,
                     g: f["g"].as_f64().unwrap_or(0.0),
                 });
             }
             let fir = match o["fir"].as_str() {
-                Some(s) => Some(b64_to_f32(s).ok_or("fir non valido")?),
+                Some(s) => Some(b64_to_f32(s).ok_or(tr!("fir non valido", "invalid fir"))?),
                 None => None,
             };
             channels.push(ChannelConfig {
@@ -110,17 +115,18 @@ impl Profile {
         }
         let matrix: Vec<Vec<f64>> = v["matrice"]
             .as_array()
-            .ok_or("manca la matrice")?
+            .ok_or(tr!("manca la matrice", "matrix missing"))?
             .iter()
             .map(|r| {
                 r.as_array()
                     .map(|r| r.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect())
-                    .ok_or("riga della matrice non valida")
+                    .ok_or(tr!("riga della matrice non valida", "invalid matrix row"))
             })
             .collect::<Result<_, _>>()?;
         if matrix.len() != channels.len() {
-            return Err(format!(
+            return Err(t!(
                 "la matrice ha {} righe, le uscite sono {}",
+                "the matrix has {} rows, the outputs are {}",
                 matrix.len(),
                 channels.len()
             ));
@@ -128,10 +134,10 @@ impl Profile {
         let bass = match &v["bassi"] {
             Value::Null => None,
             b => Some(BassConfig {
-                sub: b["sub"].as_u64().ok_or("manca il sub")? as usize,
+                sub: b["sub"].as_u64().ok_or(tr!("manca il sub", "sub missing"))? as usize,
                 xover: b["incroci"]
                     .as_array()
-                    .ok_or("mancano gli incroci")?
+                    .ok_or(tr!("mancano gli incroci", "crossovers missing"))?
                     .iter()
                     .map(|x| x.as_f64())
                     .collect(),
@@ -141,7 +147,11 @@ impl Profile {
         };
         if let Some(b) = &bass {
             if b.sub >= channels.len() || b.xover.len() != channels.len() {
-                return Err("gestione dei bassi non coerente con le uscite".into());
+                return Err(tr!(
+                    "gestione dei bassi non coerente con le uscite",
+                    "bass management does not match the outputs"
+                )
+                .into());
             }
         }
         Ok(Profile {

@@ -1,7 +1,11 @@
 //! Grafici in frequenza (scala logaritmica, 20 Hz–20 kHz) con egui_plot.
 
+use crate::stile::Aiuto;
+use act_core::lingua::Testo;
+use act_core::tr;
 use eframe::egui::{self, Color32};
-use egui_plot::{GridInput, GridMark, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
+use egui_plot::{GridInput, GridMark, Line, LineStyle, Plot, PlotPoints, VLine};
+use std::collections::BTreeSet;
 
 /// Una curva: nome, colore, punti (Hz, dB), tratteggiata.
 pub struct Curve {
@@ -69,7 +73,72 @@ fn log_grid(input: GridInput) -> Vec<GridMark> {
     v
 }
 
-/// Grafico di risposte in frequenza; `id` deve essere unico, `y` = limiti fissi (dB).
+/// Nome delle linee ai limiti della zona di correzione.
+const ZONE: Testo = Testo("limiti della correzione", "correction limits");
+
+/// Legenda sopra il grafico, fuori dalle curve: clic nasconde o mostra una curva, Alt+clic mostra
+/// solo quella (o di nuovo tutte). Restituisce i nomi nascosti.
+fn legend(ui: &mut egui::Ui, id: &str, curves: &[Curve], zone: Option<Color32>) -> BTreeSet<String> {
+    let key = egui::Id::new(("legenda", id));
+    let mut hidden: BTreeSet<String> = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    let mut items: Vec<(&str, Color32, bool)> = Vec::new();
+    for c in curves {
+        if !items.iter().any(|i| i.0 == c.name) {
+            items.push((&c.name, c.color, c.dashed));
+        }
+    }
+    if let Some(c) = zone {
+        items.push((ZONE.s(), c, true));
+    }
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(14.0, 0.0);
+        for (name, color, dashed) in &items {
+            let on = !hidden.contains(*name);
+            let text = ui.visuals().text_color();
+            let weak = ui.visuals().weak_text_color().gamma_multiply(0.6);
+            let g = ui.painter().layout_no_wrap(
+                name.to_string(),
+                egui::TextStyle::Small.resolve(ui.style()),
+                if on { text } else { weak },
+            );
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 22.0, 20.0), egui::Sense::click());
+            let (x, y) = (rect.left(), rect.center().y);
+            let stroke = egui::Stroke::new(2.5_f32, if on { *color } else { weak });
+            if *dashed {
+                ui.painter().hline(x..=x + 6.0, y, stroke);
+                ui.painter().hline(x + 10.0..=x + 16.0, y, stroke);
+            } else {
+                ui.painter().hline(x..=x + 16.0, y, stroke);
+            }
+            ui.painter().galley(egui::pos2(x + 22.0, y - g.size().y / 2.0), g, text);
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, *name));
+            if r.clicked() {
+                clicked = Some(name.to_string());
+            }
+            r.aiuto(tr!(
+                "Clic: nasconde o mostra. Alt+clic: solo questa, o di nuovo tutte.",
+                "Click: hides or shows. Alt+click: only this one, or all again."
+            ));
+        }
+    });
+    if let Some(n) = clicked {
+        if ui.input(|i| i.modifiers.alt) {
+            let alone = !hidden.contains(&n) && items.iter().all(|i| i.0 == n || hidden.contains(i.0));
+            hidden = if alone {
+                BTreeSet::new()
+            } else {
+                items.iter().map(|i| i.0.to_string()).filter(|x| *x != n).collect()
+            };
+        } else if !hidden.remove(&n) {
+            hidden.insert(n);
+        }
+        ui.data_mut(|d| d.insert_temp(key, hidden.clone()));
+    }
+    hidden
+}
+
+/// Grafico di risposte in frequenza; `id` deve essere unico, `height` comprende la legenda, `y` = limiti fissi (dB).
 pub fn freq_plot(ui: &mut egui::Ui, id: &str, height: f32, curves: &[Curve], y: Option<(f64, f64)>) {
     freq_plot_zone(ui, id, height, curves, y, None);
 }
@@ -83,9 +152,15 @@ pub fn freq_plot_zone(
     y: Option<(f64, f64)>,
     zone: Option<(f64, f64)>,
 ) {
+    let limits = ui.visuals().weak_text_color();
+    let top = ui.cursor().top();
+    let hidden = legend(ui, id, curves, zone.map(|_| limits));
+    // la legenda fa parte dell'altezza chiesta
+    let height = (height - (ui.cursor().top() - top)).max(180.0);
     let mut p = Plot::new(id)
         .height(height)
-        .legend(Legend::default())
+        // griglia tenue: le curve davanti, le righe dietro
+        .grid_spacing(egui::Rangef::new(8.0, 3000.0))
         .x_axis_formatter(|m, _| fmt_hz(10f64.powf(m.value)))
         .x_grid_spacer(log_grid)
         .y_axis_formatter(|m, _| {
@@ -106,7 +181,7 @@ pub fn freq_plot_zone(
         p = p.include_y(lo).include_y(hi);
     }
     p.show(ui, |pu| {
-        for c in curves {
+        for c in curves.iter().filter(|c| !hidden.contains(&c.name)) {
             let pts: Vec<[f64; 2]> = c.pts.iter().map(|&(f, d)| [f.log10(), d]).collect();
             let mut l = Line::new(c.name.clone(), PlotPoints::new(pts))
                 .color(c.color)
@@ -116,11 +191,11 @@ pub fn freq_plot_zone(
             }
             pu.line(l);
         }
-        if let Some((lo, hi)) = zone {
+        if let Some((lo, hi)) = zone.filter(|_| !hidden.contains(ZONE.s())) {
             for f in [lo, hi] {
                 pu.vline(
-                    VLine::new("limiti della correzione", f.log10())
-                        .color(Color32::from_gray(170))
+                    VLine::new(ZONE.s(), f.log10())
+                        .color(limits)
                         .width(1.0_f32)
                         .style(LineStyle::dashed_loose()),
                 );
@@ -128,9 +203,6 @@ pub fn freq_plot_zone(
         }
     });
 }
-
-/// Colore degli avvisi.
-pub const WARN: Color32 = Color32::from_rgb(0xd9, 0x80, 0x00);
 
 /// Colori dei punti e delle curve (validati per la distinzione anche con daltonismo nei primi slot).
 pub const SERIES: [Color32; 9] = [

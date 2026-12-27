@@ -10,6 +10,7 @@
 //! un sub che prende una copia del segnale delle casse a valle di ACT (con un
 //! suo DSP) non si può filtrare da ACT; si misura a parte e i valori si impostano a mano.
 
+use crate::tr;
 use std::fmt;
 
 /// Numero di canali di un impianto completo (7.1).
@@ -48,14 +49,14 @@ impl Ch {
     /// Nome per l'interfaccia.
     pub fn name(self) -> &'static str {
         [
-            "Frontale sinistro",
-            "Frontale destro",
-            "Centrale",
+            tr!("Frontale sinistro", "Front left"),
+            tr!("Frontale destro", "Front right"),
+            tr!("Centrale", "Centre"),
             "Subwoofer",
-            "Surround sinistro",
-            "Surround destro",
-            "Posteriore sinistro",
-            "Posteriore destro",
+            tr!("Surround sinistro", "Surround left"),
+            tr!("Surround destro", "Surround right"),
+            tr!("Posteriore sinistro", "Rear left"),
+            tr!("Posteriore destro", "Rear right"),
         ][self.index()]
     }
 
@@ -106,10 +107,10 @@ impl Group {
 
     pub fn name(self) -> &'static str {
         match self {
-            Group::Front => "Frontali L/R",
-            Group::Center => "Centrale",
+            Group::Front => tr!("Frontali L/R", "Front L/R"),
+            Group::Center => tr!("Centrale", "Centre"),
             Group::Surround => "Surround",
-            Group::Rear => "Posteriori",
+            Group::Rear => tr!("Posteriori", "Rear"),
             Group::Sub => "Subwoofer",
         }
     }

@@ -24,6 +24,7 @@ use crate::fft::Complex64;
 use crate::grid::grid;
 use crate::response::{Response, response};
 use crate::{onset, round_usize};
+use crate::{t, tr};
 use serde_json::Value;
 use std::f64::consts::PI;
 use std::fmt;
@@ -95,10 +96,16 @@ pub enum ImportError {
 impl fmt::Display for ImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ImportError::Unknown => write!(f, "formato del file non riconosciuto"),
-            ImportError::TooFewPoints(n) => write!(f, "nel file ci sono solo {n} righe di dati valide"),
-            ImportError::Wav(e) => write!(f, "file WAV non leggibile: {e}"),
-            ImportError::Osm(e) => write!(f, "file di Open Sound Meter non leggibile: {e}"),
+            ImportError::Unknown => f.write_str(&t!("formato del file non riconosciuto", "file format not recognized")),
+            ImportError::TooFewPoints(n) => f.write_str(&t!(
+                "nel file ci sono solo {n} righe di dati valide",
+                "the file has only {n} valid data rows"
+            )),
+            ImportError::Wav(e) => f.write_str(&t!("file WAV non leggibile: {e}", "cannot read the WAV file: {e}")),
+            ImportError::Osm(e) => f.write_str(&t!(
+                "file di Open Sound Meter non leggibile: {e}",
+                "cannot read the Open Sound Meter file: {e}"
+            )),
         }
     }
 }
@@ -231,11 +238,22 @@ fn import_osm(text: &str) -> Result<Vec<Imported>, ImportError> {
             .as_array()
             .map(|l| l.iter().filter(|x| x["type"] == "Stored").map(|x| &x["data"]).collect())
             .unwrap_or_default(),
-        Some(t) => return Err(ImportError::Osm(format!("tipo \"{t}\" non gestito"))),
-        None => return Err(ImportError::Osm("manca il campo \"type\"".into())),
+        Some(t) => {
+            return Err(ImportError::Osm(t!(
+                "tipo \"{t}\" non gestito",
+                "type \"{t}\" not supported"
+            )));
+        }
+        None => {
+            return Err(ImportError::Osm(
+                tr!("manca il campo \"type\"", "the \"type\" field is missing").into(),
+            ));
+        }
     };
     if stored.is_empty() {
-        return Err(ImportError::Osm("nessuna misura salvata nel file".into()));
+        return Err(ImportError::Osm(
+            tr!("nessuna misura salvata nel file", "no measurement saved in the file").into(),
+        ));
     }
     Ok(stored.into_iter().map(osm_stored).collect())
 }

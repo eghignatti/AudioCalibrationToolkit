@@ -1,41 +1,44 @@
 # ACT – Audio Calibration Toolkit
 
-Misura, corregge ed elabora l'audio su Linux con PipeWire: un programma nativo in Rust, con
-l'elaborazione in tempo reale al suo interno.
+*[Leggi in italiano](README.it.md)*
 
-- **Misura** le casse con un microfono: sweep in più punti d'ascolto, o rumore marrone col microfono in
-  movimento. Il file di calibrazione del microfono è facoltativo.
-- **Calcola** la correzione: equalizzazione parametrica, livelli, ritardi, polarità; più varianti a
-  confronto, allo stesso volume percepito.
-- **Applica** la correzione a tutto quello che suona, con un profilo per ogni uscita che cambia da solo
-  col dispositivo predefinito (casse, cuffie…).
-- Importa gli equalizzatori di EasyEffects; esporta per Equalizer APO, REW, CamillaDSP, miniDSP.
+Measures, corrects and processes audio on Linux with PipeWire: a native program written in Rust, with its
+own real-time processing.
 
-*ACT measures and corrects speakers and headphones on PipeWire. The interface is in Italian only, for now.*
+- **Measures** the speakers with a microphone: sweeps at several listening positions, or brown noise with a
+  moving microphone. A microphone calibration file is optional.
+- **Calculates** the correction: parametric EQ, levels, delays, polarity; several variants to compare, at the
+  same perceived volume.
+- **Applies** the correction to everything that plays, with one profile per output that switches by itself
+  with the default device (speakers, headphones…).
+- Imports EasyEffects equalizers; exports to Equalizer APO, REW, CamillaDSP, miniDSP.
 
-## Installazione
+The interface is in English and Italian: it follows the language of the system, and you can change it at the
+top right of the window.
 
-ACT si installa in tre modi. Il programma è lo stesso: anche in Flatpak l'audio passa direttamente da
-PipeWire. Installane **uno solo**.
+## Installation
 
-| | Correzione sempre accesa | Profili in |
+There are three ways to install ACT. The program is the same: even in Flatpak the audio goes straight
+through PipeWire. Install **only one** of them.
+
+| | Always-on correction | Profiles in |
 |---|---|---|
-| Pacchetto Arch, archivio | servizio systemd dell'utente | `~/.config/audio-calibration-toolkit` |
-| Flatpak | avvio all'accesso tramite il portale | `~/.var/app/io.github.eghignatti.AudioCalibrationToolkit/config/audio-calibration-toolkit` |
+| Arch package, archive | systemd user service | `~/.config/audio-calibration-toolkit` |
+| Flatpak | started at login through the portal | `~/.var/app/io.github.eghignatti.AudioCalibrationToolkit/config/audio-calibration-toolkit` |
 
-**Arch, CachyOS e simili**
+**Arch, CachyOS and similar**
 
 ```
 cd dist/arch && makepkg -si
 ```
 
-**Archivio** `audio-calibration-toolkit-<versione>-x86_64.tar.gz` (servono PipeWire e una glibc
-abbastanza recente; l'installatore controlla che il programma parta)
+**Archive** `audio-calibration-toolkit-<version>-x86_64.tar.gz` (needs PipeWire and a fairly recent glibc;
+the installer checks that the program starts)
 
 ```
-./install.sh                  # per il tuo utente, in ~/.local
-sudo ./install.sh --system    # per tutti, in /usr/local
-./install.sh --uninstall      # lo toglie (i profili restano)
+./install.sh                  # for your user, in ~/.local
+sudo ./install.sh --system    # for everyone, in /usr/local
+./install.sh --uninstall      # removes it (the profiles stay)
 ```
 
 **Flatpak**
@@ -44,30 +47,29 @@ sudo ./install.sh --system    # per tutti, in /usr/local
 flatpak install --user ACT.flatpak
 ```
 
-Poi apri «ACT – Audio Calibration Toolkit» dal menu, o lancia `act-audio`. La guida è in
-[docs/uso.md](docs/uso.md). EasyEffects e ACT non vanno tenuti accesi insieme: si contendono i suoni.
+Then open «ACT – Audio Calibration Toolkit» from the menu, or run `act-audio`. The guide is in
+[docs/usage.md](docs/usage.md). Do not keep EasyEffects and ACT running together: they compete for the sound.
 
-## Compilare
+## Building
 
-Servono Rust 1.85 o più recente, clang e i file di sviluppo di PipeWire.
+You need Rust 1.85 or later, clang and the PipeWire development files.
 
 ```
-cargo build --release          # target/release/act-audio e act-engine
+cargo build --release          # target/release/act-audio and act-engine
 cargo test
-dist/flatpak/costruisci.sh     # Flatpak (strumenti necessari scritti nel file)
+dist/flatpak/costruisci.sh     # Flatpak (the tools it needs are listed in the file)
 dist/archivio/crea.sh target/release
 ```
 
-## Contribuire
+## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) spiega come preparare l'ambiente, provare le modifiche senza toccare
-l'audio del proprio computer e cosa c'è da fare. Com'è fatto il programma:
-[docs/architettura.md](docs/architettura.md); come misura e calcola: [docs/metodo.md](docs/metodo.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up, how to test changes without touching the audio of
+your computer, and what there is to do. The documents on how the program is built
+([docs/architettura.md](docs/architettura.md)) and how it measures and calculates
+([docs/metodo.md](docs/metodo.md)) are in Italian. Contributions are welcome in English or Italian.
 
-*Contributions are welcome, in Italian or English.*
+## License
 
-## Licenza
-
-GPL-3.0-or-later ([COPYING](COPYING)). Parti derivate da
-[RoomCurve](https://github.com/orlandinialle12/RoomCurve) (GPL-3.0) e da
+GPL-3.0-or-later ([COPYING](COPYING)). Parts derived from
+[RoomCurve](https://github.com/orlandinialle12/RoomCurve) (GPL-3.0) and from
 [Drizza](https://github.com/reaperiani/drizza) (MIT, [LICENSES/drizza-MIT.txt](LICENSES/drizza-MIT.txt)).

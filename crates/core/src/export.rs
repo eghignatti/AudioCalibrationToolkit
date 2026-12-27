@@ -16,6 +16,7 @@ use crate::compute::{Calibration, ChannelResult};
 use crate::filters::{Filter, Kind, Q_BUTTERWORTH, peq_response};
 use crate::js_round;
 use crate::layout::Ch;
+use crate::t;
 
 /// Un file da scrivere.
 #[derive(Clone, Debug, PartialEq)]
@@ -417,8 +418,9 @@ fn sigma_studio_text(
         lines.push(format!("[Section {}]", i + 1));
         for (name, v) in [("b0", c.b0), ("b1", c.b1), ("b2", c.b2), ("a1", -c.a1), ("a2", -c.a2)] {
             let h = sigma_hex(v).ok_or_else(|| {
-                format!(
+                t!(
                     "SigmaStudio {} sezione {} {name}: coefficiente fuori dal formato 5.23",
+                    "SigmaStudio {} section {} {name}: coefficient outside the 5.23 format",
                     g.lbl,
                     i + 1
                 )

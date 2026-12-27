@@ -2,6 +2,7 @@
 //! ingressi, flussi) con le loro porte; serve all'interfaccia per le scelte di uscita e microfono.
 
 use crate::pw;
+use act_core::t;
 use act_session::names::{is_act, target_of};
 use pipewire as pwr;
 use serde_json::{Value, json};
@@ -188,7 +189,11 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
     let json_out = v.iter().any(|a| a == "--json");
     if v.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "act-engine devices [--json]\n\nElenca uscite, ingressi e flussi audio di PipeWire con le loro porte."
+            "{}",
+            t!(
+                "act-engine devices [--json]\n\nElenca uscite, ingressi e flussi audio di PipeWire con le loro porte.",
+                "act-engine devices [--json]\n\nLists the audio outputs, inputs and streams of PipeWire with their ports."
+            )
         );
         return Ok(());
     }

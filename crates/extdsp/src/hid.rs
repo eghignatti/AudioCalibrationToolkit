@@ -6,6 +6,7 @@
 //! stesso accorgimento trova il DSP occupato. Per usarlo da utente serve una regola udev:
 //! `SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0168", ATTRS{idProduct}=="0821", TAG+="uaccess"`.
 
+use act_core::tr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::os::fd::AsRawFd;
@@ -53,7 +54,10 @@ impl Hidraw {
         let f = OpenOptions::new().read(true).write(true).open(path)?;
         // SAFETY: descrittore valido finché vive `f`.
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, "DSP in uso"));
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                tr!("DSP in uso", "DSP in use"),
+            ));
         }
         let debug = std::env::var_os("ACT_DSP_DEBUG").is_some();
         let mut h = Hidraw { f, debug };
@@ -91,7 +95,10 @@ impl Link for Hidraw {
             return Ok(None);
         }
         if pfd.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
-            return Err(io::Error::new(io::ErrorKind::NotConnected, "DSP scollegato"));
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                tr!("DSP scollegato", "DSP disconnected"),
+            ));
         }
         let mut buf = vec![0u8; REPORT];
         let k = self.f.read(&mut buf)?;

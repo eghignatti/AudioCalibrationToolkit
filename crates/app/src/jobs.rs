@@ -1,6 +1,8 @@
 //! Processi figli di `act-engine` (misure, engine di correzione, elenco dei dispositivi) con le
 //! righe che scrivono, lette da un thread.
 
+use act_core::lingua::{self, Testo};
+use act_core::tr;
 use act_session::process;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
@@ -27,16 +29,18 @@ pub struct Job {
     child: Child,
     lines: Arc<Mutex<Vec<String>>>,
     out: Arc<Mutex<String>>,
-    pub label: String,
+    pub label: Testo,
     pub started: Instant,
     status: Option<ExitStatus>,
 }
 
 impl Job {
-    pub fn spawn(label: &str, args: &[String]) -> Result<Job, String> {
+    pub fn spawn(label: Testo, args: &[String]) -> Result<Job, String> {
         let exe = engine_path();
         let mut child = Command::new(&exe)
             .args(args)
+            // i suoi messaggi nella lingua della finestra
+            .env(lingua::ENV, lingua::get().code())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -64,7 +68,7 @@ impl Job {
             child,
             lines,
             out,
-            label: label.into(),
+            label,
             started: Instant::now(),
             status: None,
         })
@@ -175,7 +179,7 @@ pub fn parse_devices(json: &str) -> Result<Devices, String> {
     let s = |x: &serde_json::Value, k: &str| x[k].as_str().unwrap_or("").to_string();
     let list = v["nodi"]
         .as_array()
-        .ok_or("risposta non valida")?
+        .ok_or(tr!("risposta non valida", "invalid reply"))?
         .iter()
         .map(|n| Device {
             name: s(n, "nome"),

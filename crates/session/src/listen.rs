@@ -5,13 +5,17 @@ use crate::a_level;
 use act_core::PointFile;
 use act_core::easyeffects::parse_preset;
 use act_core::{grid, peq_response};
+use act_core::{t, tr};
 use act_dsp::{GraphConfig, Profile};
 
 /// Profilo dall'equalizzatore di un preset di EasyEffects, per le uscite date (la prima prende il
 /// canale sinistro del preset, le altre il destro), con gli avvisi su quello che non si riproduce.
 pub fn ee_profile(text: &str, name: &str, outputs: &[String], fs: f64) -> Result<(Profile, Vec<String>), String> {
     let p = parse_preset(text)?;
-    let eq = p.eq.ok_or("nel preset non c'è un equalizzatore attivo")?;
+    let eq = p.eq.ok_or(tr!(
+        "nel preset non c'è un equalizzatore attivo",
+        "the preset has no active equalizer"
+    ))?;
     let mut cfg = GraphConfig::passthrough(fs, outputs.len());
     for (k, c) in cfg.channels.iter_mut().enumerate() {
         c.filters = if k == 0 { eq.left.clone() } else { eq.right.clone() };
@@ -22,7 +26,10 @@ pub fn ee_profile(text: &str, name: &str, outputs: &[String], fs: f64) -> Result
     Ok((
         Profile {
             name: format!("EasyEffects {name}"),
-            note: format!("equalizzatore del preset «{name}» di EasyEffects (letto da ACT)"),
+            note: t!(
+                "equalizzatore del preset «{name}» di EasyEffects (letto da ACT)",
+                "equalizer of the EasyEffects preset «{name}» (read by ACT)"
+            ),
             outputs: outputs.to_vec(),
             config: cfg,
         },

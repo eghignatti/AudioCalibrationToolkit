@@ -8,7 +8,9 @@ impl App {
         self.file
             .as_ref()
             .and_then(|f| f.file_stem())
-            .map_or("senza nome".into(), |n| n.to_string_lossy().to_string())
+            .map_or(tr!("senza nome", "untitled").into(), |n| {
+                n.to_string_lossy().to_string()
+            })
     }
 
     /// Chiude il progetto aperto (engine compreso) e ne toglie la copia di lavoro.
@@ -35,7 +37,7 @@ impl App {
         self.outcome = None;
         self.outcome_for.clear();
         self.calc_err.clear();
-        self.stale = None;
+        self.stale = false;
         self.meas_log.clear();
         self.engine_log.clear();
         self.rename = None;
@@ -75,7 +77,11 @@ impl App {
         }
         self.close_project();
         self.adopt(d, None, m, false);
-        self.status = "progetto nuovo: misura i punti, poi «Salva»".into();
+        self.status = tr!(
+            "progetto nuovo: misura i punti, poi «Salva»",
+            "new project: measure the points, then «Save»"
+        )
+        .into();
     }
 
     pub(super) fn open_file(&mut self, f: &Path) {
@@ -93,7 +99,7 @@ impl App {
                 self.adopt(d, Some(f.to_path_buf()), m, false);
                 self.settings.add_recent(f);
                 self.save_settings();
-                self.status = format!("aperto {}", f.display());
+                self.status = t!("aperto {}", "opened {}", f.display());
             }
             Err(e) => {
                 project::remove_work_dir(&d);
@@ -109,8 +115,9 @@ impl App {
                 self.dirty = true;
                 self.reload_points();
                 self.fill_defaults();
-                self.status = format!(
+                self.status = t!(
                     "importati {} punti da {}: «Salva» per farne un progetto",
+                    "imported {} points from {}: «Save» to make a project of them",
                     ks.len(),
                     src.display()
                 );
@@ -132,11 +139,11 @@ impl App {
                 self.settings.add_recent(&f);
                 self.save_settings();
                 self.write_origin();
-                self.status = format!("salvato {}", f.display());
+                self.status = t!("salvato {}", "saved {}", f.display());
                 true
             }
             Err(e) => {
-                self.status = format!("non salvato: {e}");
+                self.status = t!("non salvato: {e}", "not saved: {e}");
                 false
             }
         }
@@ -170,7 +177,7 @@ impl App {
                     match nd {
                         Ok(n) => {
                             self.adopt(n, f, m, true);
-                            self.status = "progetto recuperato: salvalo".into();
+                            self.status = tr!("progetto recuperato: salvalo", "project recovered: save it").into();
                         }
                         Err(e) => self.status = e,
                     }
@@ -203,7 +210,7 @@ impl App {
             return;
         }
         if let Err(e) = self.settings.save() {
-            self.status = format!("impostazioni non salvate: {e}");
+            self.status = t!("impostazioni non salvate: {e}", "settings not saved: {e}");
         }
     }
 
@@ -236,29 +243,41 @@ impl App {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let mut d = rfd::FileDialog::new().set_title(match kind {
-                PickKind::Open => "Apri un progetto",
-                PickKind::SaveAs => "Salva il progetto",
-                PickKind::Import => "Importa una cartella di misure (p1, p2, … di act-engine measure)",
-                PickKind::CalFile => "File di calibrazione del microfono",
-                PickKind::Export => "Cartella dove esportare i file",
-                PickKind::EePreset => "Preset di EasyEffects (equalizzatore)",
+                PickKind::Open => tr!("Apri un progetto", "Open a project"),
+                PickKind::SaveAs => tr!("Salva il progetto", "Save the project"),
+                PickKind::Import => tr!(
+                    "Importa una cartella di misure (p1, p2, … di act-engine measure)",
+                    "Import a folder of measurements (p1, p2, … from act-engine measure)"
+                ),
+                PickKind::CalFile => tr!("File di calibrazione del microfono", "Microphone calibration file"),
+                PickKind::Export => tr!("Cartella dove esportare i file", "Folder to export the files to"),
+                PickKind::EePreset => tr!(
+                    "Preset di EasyEffects (equalizzatore)",
+                    "EasyEffects preset (equalizer)"
+                ),
             });
             if let Some(s) = start.filter(|s| s.is_dir()) {
                 d = d.set_directory(s);
             }
-            let actk = |d: rfd::FileDialog| d.add_filter("Progetto ACT (.actk)", &[project::EXT]);
+            let actk =
+                |d: rfd::FileDialog| d.add_filter(tr!("Progetto ACT (.actk)", "ACT project (.actk)"), &[project::EXT]);
             let r = match kind {
                 PickKind::Open => actk(d).pick_file(),
                 PickKind::SaveAs => actk(d).set_file_name(name).save_file(),
                 PickKind::CalFile => d
                     .add_filter(
-                        "Calibrazione (txt, cal, frd, csv)",
+                        tr!("Calibrazione (txt, cal, frd, csv)", "Calibration (txt, cal, frd, csv)"),
                         &["txt", "cal", "frd", "csv", "TXT", "CAL", "FRD"],
                     )
-                    .add_filter("Tutti i file", &["*"])
+                    .add_filter(tr!("Tutti i file", "All files"), &["*"])
                     .pick_file(),
                 PickKind::Import | PickKind::Export => d.pick_folder(),
-                PickKind::EePreset => d.add_filter("Preset di EasyEffects (.json)", &["json"]).pick_file(),
+                PickKind::EePreset => d
+                    .add_filter(
+                        tr!("Preset di EasyEffects (.json)", "EasyEffects preset (.json)"),
+                        &["json"],
+                    )
+                    .pick_file(),
             };
             let _ = tx.send(r);
         });
@@ -297,7 +316,7 @@ impl App {
                 if let Some(o) = &self.outcome {
                     let t = self.m.cur().opts.target.clone();
                     self.status = match act_session::write_export(o, &p, &t) {
-                        Ok(n) => format!("{n} file in {}", p.display()),
+                        Ok(n) => t!("{n} file in {}", "{n} files in {}", p.display()),
                         Err(e) => e,
                     };
                 }
@@ -330,125 +349,280 @@ impl App {
         }
     }
 
+    /// Barra in alto: progetto, schede, cosa sta suonando.
     pub(super) fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("ACT");
-            ui.separator();
+        ui.horizontal(|ui| {
             ui.add_enabled_ui(!self.busy(), |ui| {
-                if ui
-                    .button("Nuovo")
-                    .on_hover_text("progetto nuovo: un impianto")
-                    .clicked()
-                {
-                    self.request(Pending::New);
-                }
-                if ui.button("Apri…").clicked() {
-                    self.request(Pending::Open);
-                }
-                let recent = self.settings.recent.clone();
-                ui.menu_button("Recenti", |ui| {
-                    if recent.is_empty() {
-                        ui.label("nessuno");
-                    }
-                    for f in recent {
-                        let name = f.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
-                        let r = ui
-                            .add_enabled(f.is_file(), egui::Button::new(name))
-                            .on_hover_text(f.display().to_string());
-                        if r.clicked() {
-                            ui.close();
-                            self.request(Pending::OpenFile(f));
-                        }
-                    }
-                });
-                if ui.button("Salva").clicked() {
+                self.project_menu(ui);
+                let where_to = match &self.file {
+                    Some(f) => t!("in {}", "to {}", f.display()),
+                    None => tr!("chiede dove", "asks where").into(),
+                };
+                let (b, help) = if self.dirty {
+                    (
+                        stile::principale(tr!("Salva", "Save"), ui),
+                        t!("Salva le modifiche\n{where_to}", "Save the changes\n{where_to}"),
+                    )
+                } else {
+                    (
+                        egui::Button::new(tr!("Salva", "Save")),
+                        t!("Salva il progetto\n{where_to}", "Save the project\n{where_to}"),
+                    )
+                };
+                if ui.add(b).aiuto(&help).clicked() {
                     self.save();
                 }
-                if ui.button("Salva come…").clicked() {
-                    self.pick(PickKind::SaveAs, self.settings.project_dir.clone());
+            });
+            if self.picking.is_some() {
+                ui.spinner();
+                ui.label(stile::tenue(tr!("selettore di file aperto…", "file picker open…")));
+            }
+            ui.separator();
+            for (tab, name, help) in [
+                (
+                    Tab::Misura,
+                    tr!("Misura", "Measure"),
+                    tr!("Impianto, microfono e misure", "System, microphone and measurements"),
+                ),
+                (
+                    Tab::Correzione,
+                    tr!("Correzione", "Correction"),
+                    tr!("Calcolo, varianti e ascolto", "Calculation, variants and playback"),
+                ),
+                (
+                    Tab::Dsp,
+                    tr!("DSP esterno", "External DSP"),
+                    tr!(
+                        "Il DSP del sub collegato via USB (the t.racks DSP 4x4 Mini / Mini Pro). Con la scheda \
+                         aperta il DSP è occupato da ACT.",
+                        "The subwoofer DSP connected via USB (the t.racks DSP 4x4 Mini / Mini Pro). While this tab \
+                         is open the DSP is in use by ACT."
+                    ),
+                ),
+            ] {
+                if stile::scheda(ui, self.tab == tab, name).aiuto(help).clicked() {
+                    self.tab = tab;
                 }
-                ui.separator();
-                if ui
-                    .button("Importa misure…")
-                    .on_hover_text("progetto nuovo da una cartella di punti misurati con act-engine (p1, p2, …)")
-                    .clicked()
-                {
-                    self.request(Pending::Import);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.lang_menu(ui);
+                self.live_status(ui)
+            });
+        });
+        self.orphan_bar(ui);
+        ui.add_space(1.0);
+    }
+
+    /// Menu del progetto: il suo nome, e tutto quello che riguarda i file.
+    fn project_menu(&mut self, ui: &mut egui::Ui) {
+        let name = match &self.file {
+            Some(_) => self.project_name(),
+            None => tr!("progetto senza nome", "untitled project").into(),
+        };
+        // i nomi lunghi non devono spingere via le schede
+        let w = if narrow(ui) { 120.0 } else { 200.0 };
+        let short = stile::accorcia(ui, &name, egui::TextStyle::Button, w);
+        let help = t!(
+            "Progetto «{name}»{}\n{}",
+            "Project «{name}»{}\n{}",
+            if self.dirty {
+                tr!(", modifiche non salvate", ", unsaved changes")
+            } else {
+                ""
+            },
+            self.file
+                .as_ref()
+                .map_or(tr!("non ancora salvato", "not saved yet").to_string(), |f| f
+                    .display()
+                    .to_string())
+        );
+        let r = ui.menu_button(RichText::new(format!("{short}  ⏷")).strong(), |ui| {
+            ui.set_min_width(180.0);
+            if ui
+                .button(tr!("Nuovo", "New"))
+                .aiuto(tr!(
+                    "Progetto nuovo: un file per impianto",
+                    "New project: one file per system"
+                ))
+                .clicked()
+            {
+                self.request(Pending::New);
+            }
+            if ui.button(tr!("Apri…", "Open…")).clicked() {
+                self.request(Pending::Open);
+            }
+            let recent = self.settings.recent.clone();
+            ui.menu_button(tr!("Recenti", "Recent"), |ui| {
+                if recent.is_empty() {
+                    ui.label(tr!("nessuno", "none"));
+                }
+                for f in recent {
+                    let name = f.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
+                    let r = ui.add_enabled(f.is_file(), egui::Button::new(name)).aiuto_o(
+                        &f.display().to_string(),
+                        &t!("Non c'è più\n{}", "No longer there\n{}", f.display()),
+                    );
+                    if r.clicked() {
+                        ui.close();
+                        self.request(Pending::OpenFile(f));
+                    }
                 }
             });
             ui.separator();
-            let name = match &self.file {
-                Some(f) => f.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string()),
-                None => "progetto senza nome".into(),
-            };
-            ui.label(RichText::new(name).strong().size(15.0)).on_hover_text(
-                self.file
-                    .as_ref()
-                    .map_or("non ancora salvato".to_string(), |f| f.display().to_string()),
-            );
-            if self.dirty {
-                // pallino disegnato: il carattere ● manca nel font di egui
-                let c = WARN;
-                let (r, p) = ui.allocate_painter(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                p.circle_filled(r.rect.center(), 4.0, c);
-                ui.colored_label(c, "modifiche non salvate");
+            if ui.button(tr!("Salva come…", "Save as…")).clicked() {
+                self.pick(PickKind::SaveAs, self.settings.project_dir.clone());
             }
-            if self.picking.is_some() {
-                ui.spinner();
-                ui.label("selettore di file aperto…");
+            ui.separator();
+            if ui
+                .button(tr!("Importa misure…", "Import measurements…"))
+                .aiuto(tr!(
+                    "Progetto nuovo da una cartella di punti misurati con act-engine (p1, p2, …)",
+                    "New project from a folder of points measured with act-engine (p1, p2, …)"
+                ))
+                .clicked()
+            {
+                self.request(Pending::Import);
             }
         });
-        if let Some((d, f)) = self.orphans.first().cloned() {
-            ui.horizontal(|ui| {
-                ui.colored_label(
-                    WARN,
-                    format!(
-                        "ACT si è chiuso senza salvare {}: vuoi recuperarlo?",
-                        f.as_ref()
-                            .and_then(|f| f.file_name())
-                            .map_or("un progetto".to_string(), |n| format!("«{}»", n.to_string_lossy()))
-                    ),
-                );
-                if ui.button("Recupera").clicked() {
-                    self.request(Pending::Recover(d.clone(), f.clone()));
-                }
-                if ui.button("Elimina").clicked() {
-                    project::remove_work_dir(&d);
-                    self.orphans.remove(0);
+        if !egui::Popup::is_any_open(ui.ctx()) {
+            r.response.aiuto(&help);
+        }
+    }
+
+    /// In fondo alla barra: lingua della finestra e dei processi che avvia.
+    fn lang_menu(&mut self, ui: &mut egui::Ui) {
+        let now = lingua::get();
+        let shown = match (now, narrow(ui)) {
+            (Lingua::It, true) => "IT",
+            (Lingua::En, true) => "EN",
+            (Lingua::It, false) => "Italiano",
+            (Lingua::En, false) => "English",
+        };
+        let auto = tr!("Automatica (sistema)", "Automatic (system)");
+        let mut pick = self.settings.lang;
+        let r = egui::ComboBox::from_id_salt("lingua")
+            .selected_text(RichText::new(shown).small())
+            .width(if narrow(ui) { 46.0 } else { 78.0 })
+            .show_ui(ui, |ui| {
+                ui.set_min_width(150.0);
+                for (l, name) in [
+                    (LangChoice::Auto, auto),
+                    (LangChoice::Fixed(Lingua::It), "Italiano"),
+                    (LangChoice::Fixed(Lingua::En), "English"),
+                ] {
+                    ui.selectable_value(&mut pick, l, name);
                 }
             });
-        }
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Misura, RichText::new("1 · Misura").size(16.0));
-            ui.selectable_value(
-                &mut self.tab,
-                Tab::Correzione,
-                RichText::new("2 · Correzione").size(16.0),
+        if r.inner.is_none() {
+            let help = tr!(
+                "Lingua\nCambia subito. In automatico è l'italiano se il sistema è in italiano, altrimenti l'inglese.",
+                "Language\nChanges at once. Automatic means Italian if the system is in Italian, English otherwise."
             );
-            ui.selectable_value(&mut self.tab, Tab::Dsp, RichText::new("DSP esterno").size(16.0))
-                .on_hover_text("il DSP del sub collegato via USB (the t.racks DSP 4x4 Mini / Mini Pro)");
-            if self.service.is_some() && self.engine.is_none() {
-                ui.separator();
-                let outs = self.service.clone().unwrap_or_default();
-                ui.colored_label(
-                    Color32::from_rgb(0, 0xb8, 0x94),
-                    if outs.is_empty() {
-                        "servizio ACT acceso, nessuna uscita".to_string()
-                    } else {
-                        format!("servizio ACT acceso su {}", outs.join(", "))
-                    },
-                );
-            } else if self.engine.is_some() {
-                ui.separator();
-                let side = if self.bypass {
-                    "bypass (senza correzione)".into()
-                } else {
-                    self.variant_label(&self.m.playing)
-                };
-                ui.colored_label(
-                    Color32::from_rgb(0, 0xb8, 0x94),
-                    format!("engine attivo su {}: {side}", self.engine_target),
-                );
+            r.response.aiuto(help);
+        }
+        if pick != self.settings.lang {
+            self.set_lang(pick);
+        }
+    }
+
+    pub(super) fn set_lang(&mut self, l: LangChoice) {
+        self.settings.lang = l;
+        l.apply();
+        self.status.clear();
+        self.save_settings();
+        // gli avvisi del calcolo sono testi già scritti: si rifà il calcolo per averli nella lingua
+        // nuova (mai sopra un calcolo in corso)
+        let notes = self.outcome.iter().chain(self.cache.values().map(|c| &c.1));
+        if self.calc_rx.is_none() && notes.into_iter().any(|o| !o.notes.is_empty()) {
+            self.cache.clear();
+            self.start_background();
+            self.show_variant();
+        }
+    }
+
+    /// A destra nella barra: cosa sta suonando e dove.
+    fn live_status(&mut self, ui: &mut egui::Ui) {
+        let (led, text, help) = if self.service.is_some() && self.engine.is_none() {
+            let outs = self.service.clone().unwrap_or_default();
+            let text = if outs.is_empty() {
+                tr!("servizio acceso, nessuna uscita", "service on, no outputs").to_string()
+            } else {
+                t!("servizio su {}", "service on {}", outs.join(", "))
+            };
+            (
+                if outs.is_empty() { Led::Pronto } else { Led::Acceso },
+                text,
+                tr!(
+                    "Servizio di ACT acceso\nCorregge queste uscite anche a finestra chiusa.",
+                    "ACT service running\nIt corrects these outputs even with the window closed."
+                ),
+            )
+        } else if self.engine.is_some() {
+            let side = if self.bypass {
+                tr!("bypass, senza correzione", "bypass, no correction").into()
+            } else {
+                self.variant_label(&self.m.playing)
+            };
+            (
+                if self.bypass { Led::Pronto } else { Led::Acceso },
+                format!("{} · {side}", self.engine_target),
+                tr!(
+                    "Correzione accesa dalla finestra\nSi ferma chiudendo ACT.",
+                    "Correction started from this window\nIt stops when you close ACT."
+                ),
+            )
+        } else {
+            return;
+        };
+        let help = format!("{help}\n{text}");
+        // posto per la spia; se per il testo ne resta poco c'è solo lei
+        let w = ui.available_width() - 24.0;
+        if w < 70.0 {
+            stile::led(ui, led).aiuto(&help);
+            return;
+        }
+        let short = stile::accorcia(ui, &text, egui::TextStyle::Small, w);
+        ui.label(RichText::new(short).small()).aiuto(&help);
+        stile::led(ui, led);
+    }
+
+    /// Progetto rimasto da una chiusura improvvisa.
+    fn orphan_bar(&mut self, ui: &mut egui::Ui) {
+        let Some((d, f)) = self.orphans.first().cloned() else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                stile::avviso(ui),
+                t!(
+                    "⚠ ACT si è chiuso senza salvare {}: vuoi recuperarlo?",
+                    "⚠ ACT closed without saving {}: do you want to recover it?",
+                    f.as_ref().and_then(|f| f.file_name()).map_or(
+                        tr!("un progetto", "a project").to_string(),
+                        |n| format!("«{}»", n.to_string_lossy())
+                    )
+                ),
+            );
+            if ui
+                .button(tr!("Recupera", "Recover"))
+                .aiuto(tr!(
+                    "Apre la copia non salvata; poi va salvata",
+                    "Opens the unsaved copy; then save it"
+                ))
+                .clicked()
+            {
+                self.request(Pending::Recover(d.clone(), f.clone()));
+            }
+            if ui
+                .button(tr!("Elimina", "Delete"))
+                .aiuto(tr!(
+                    "Butta la copia: le modifiche non salvate si perdono",
+                    "Discards the copy: the unsaved changes are lost"
+                ))
+                .clicked()
+            {
+                project::remove_work_dir(&d);
+                self.orphans.remove(0);
             }
         });
     }
@@ -459,20 +633,21 @@ impl App {
         let mut choice = None;
         egui::Modal::new(egui::Id::new("salvare")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.heading("Modifiche non salvate");
-            ui.label(format!(
+            ui.heading(tr!("Modifiche non salvate", "Unsaved changes"));
+            ui.label(t!(
                 "Il progetto «{}» ha modifiche non salvate. Salvarle?",
+                "The project «{}» has unsaved changes. Save them?",
                 self.project_name()
             ));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Salva").strong()).clicked() {
+                if ui.add(stile::principale(tr!("Salva", "Save"), ui)).clicked() {
                     choice = Some(1);
                 }
-                if ui.button("Non salvare").clicked() {
+                if ui.button(tr!("Non salvare", "Don't save")).clicked() {
                     choice = Some(2);
                 }
-                if ui.button("Annulla").clicked() {
+                if ui.button(tr!("Annulla", "Cancel")).clicked() {
                     choice = Some(0);
                 }
             });
@@ -497,4 +672,9 @@ impl App {
             None => {}
         }
     }
+}
+
+/// Finestra stretta: la barra in alto usa le forme brevi.
+fn narrow(ui: &egui::Ui) -> bool {
+    ui.ctx().screen_rect().width() < 1100.0
 }

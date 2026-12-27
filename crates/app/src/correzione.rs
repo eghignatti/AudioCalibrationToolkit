@@ -3,28 +3,104 @@
 use super::*;
 
 /// Metodi di calcolo dell'EQ (id nelle scelte della variante, nome nella tendina, spiegazione).
-const EQ_METHODS: [(&str, &str, &str); 3] = [
+const EQ_METHODS: [(&str, Testo, Testo); 3] = [
     (
         "act",
-        "ACT",
-        "autoEQ di ACT: pesi dalla dispersione fra i punti e dal rumore, aumento totale limitato, ottimizzazione congiunta delle campane",
+        Testo("ACT", "ACT"),
+        Testo(
+            "EQ di ACT\nCampane ottimizzate insieme, con più peso dove i punti sono d'accordo e il segnale è pulito; \
+             aumento totale limitato.",
+            "ACT EQ\nBells optimised together, weighted towards where the points agree and the signal is clean; \
+             total boost is limited.",
+        ),
     ),
-    ("roomcurve", "come RoomCurve", "l'autoPEQ di RoomCurve, per i confronti"),
+    (
+        "roomcurve",
+        Testo("come RoomCurve", "like RoomCurve"),
+        Testo(
+            "EQ come RoomCurve\nIl suo calcolo automatico, per i confronti.",
+            "EQ like RoomCurve\nIts automatic calculation, for comparison.",
+        ),
+    ),
     (
         "drizza",
-        "Drizza",
-        "gemello di Drizza (github.com/reaperiani/drizza, di reaperiani): 16 campane fisse da 25 Hz a 18 kHz, correzione dolce verso la media delle bande, quantità regolabile",
+        Testo("Drizza", "Drizza"),
+        Testo(
+            "EQ di Drizza (github.com/reaperiani/drizza)\n16 campane fisse da 25 Hz a 18 kHz, correzione dolce verso \
+             la media delle bande, quantità regolabile. Niente livelli né ritardi fra le casse.",
+            "Drizza EQ (github.com/reaperiani/drizza)\n16 fixed bells from 25 Hz to 18 kHz, a gentle correction \
+             towards the average of the bands, adjustable amount. No levels or delays between speakers.",
+        ),
     ),
 ];
 
-const DRIZZA_AMOUNT_HELP: &str = "come «Amount» di Drizza: 100 % applica circa il 30 % della correzione calcolata, \
-150 % la correzione intera (curva non lineare, quella del plugin)";
+const DRIZZA_AMOUNT_HELP: Testo = Testo(
+    "Come «Amount» di Drizza\n100 % applica circa il 30 % della correzione calcolata, 150 % la correzione intera \
+     (curva non lineare, quella del plugin)",
+    "Like «Amount» in Drizza\n100 % applies about 30 % of the calculated correction, 150 % the full correction \
+     (non-linear curve, the plugin's own)",
+);
 
 /// Spiegazione della curva sul suono diretto.
-const DIRECT_HELP: &str = "«Piatta» rende piatta la risposta in stanza al posto d'ascolto. «Piatta sul suono diretto»: \
-sotto 200 Hz uguale, sopra 500 Hz rende piatto il suono diretto della cassa (con le primissime riflessioni, finestra di \
-8 cicli) e lascia alla stanza il suo andamento naturale. Nel grafico compaiono anche il suono diretto stimato, prima e \
-dopo la correzione.";
+const DIRECT_HELP: Testo = Testo(
+    "Curva obiettivo\n«Piatta» rende piatta la risposta in stanza al posto d'ascolto. «Piatta sul suono diretto»: \
+     sotto 200 Hz uguale, sopra 500 Hz rende piatto il suono diretto della cassa (con le primissime riflessioni, \
+     finestra di 8 cicli) e lascia alla stanza il suo andamento naturale. Nel grafico compaiono anche il suono \
+     diretto stimato, prima e dopo la correzione.",
+    "Target curve\n«Flat» makes the in-room response flat at the listening position. «Flat on the direct sound»: the \
+     same below 200 Hz, while above 500 Hz it flattens the direct sound of the speaker (with the very first \
+     reflections, 8-cycle window) and leaves the room its natural slope. The graph also shows the estimated direct \
+     sound, before and after the correction.",
+);
+
+const VARIANTS_HELP: Testo = Testo(
+    "Le correzioni di questo progetto\nOgni variante ha le sue scelte: si creano con «Calcola». Clic: la mostra. \
+     Doppio clic: la mette in ascolto (spia verde). Tasto destro: rinomina.",
+    "The corrections in this project\nEach variant has its own settings: «Calculate» creates them. Click: shows it. \
+     Double click: plays it (green light). Right click: renames it.",
+);
+
+const LOO_HELP: Testo = Testo(
+    "Verifica «lascia fuori uno»\nPer ogni punto: la correzione calcolata senza quel punto, e lo scarto dalla curva \
+     lì. Dice quanto la correzione regge dove non hai misurato. Qualche secondo, non suona niente.",
+    "Leave-one-out check\nFor each point: the correction calculated without that point, and the deviation from the \
+     curve there. It tells how well the correction holds where you did not measure. Takes a few seconds, plays \
+     nothing.",
+);
+
+const BANDS_HELP: Testo = Testo(
+    "Campane per canale, al massimo\nIl calcolo si ferma prima se un'altra non serve. Con L e R uguali sopra una \
+     frequenza, le campane comuni contano nel totale.",
+    "Bells per channel, at most\nThe calculation stops earlier if one more would not help. With L and R linked above \
+     a frequency, the shared bells count towards the total.",
+);
+
+const LINK_HELP: Testo = Testo(
+    "Legame fra le casse\nCampane separate per ogni cassa, uguali per tutte, o uguali solo sopra una frequenza.",
+    "Link between speakers\nSeparate bells for each speaker, the same for all, or the same only above a frequency.",
+);
+
+const ZONE_HELP: Testo = Testo(
+    "Zona da correggere\nSenza spunta («auto») il limite lo trova il calcolo dalle misure; compare nel grafico dopo \
+     «Calcola».",
+    "Range to correct\nUnticked («auto»), the calculation finds the limit from the measurements; it appears in the \
+     graph after «Calculate».",
+);
+
+const STALE_HELP: Testo = Testo(
+    "Il profilo salvato è stato calcolato con una versione precedente di ACT: i grafici mostrano il calcolo di oggi. \
+     «Calcola» per aggiornare il profilo.",
+    "The saved profile was calculated with an earlier version of ACT: the graphs show today's calculation. \
+     «Calculate» to update the profile.",
+);
+
+const PREVIEW_HELP: Testo = Testo(
+    "Misura e curva obiettivo con le scelte di ora\n«Calcola» aggiunge correzione, risposta prevista e campane. Con \
+     la curva sul suono diretto, sopra 500 Hz l'obiettivo vale per il suono diretto, stimato nel calcolo.",
+    "Measurement and target curve with the current settings\n«Calculate» adds the correction, the predicted response \
+     and the bells. With the direct sound curve, above 500 Hz the target applies to the direct sound, estimated in \
+     the calculation.",
+);
 
 impl App {
     /// Calcola in sottofondo, una dopo l'altra, le varianti calcolate del progetto (tranne quella
@@ -79,7 +155,7 @@ impl App {
     pub(super) fn show_variant(&mut self) {
         self.outcome = None;
         self.outcome_for.clear();
-        self.stale = None;
+        self.stale = false;
         self.calc_err.clear();
         self.reload_verif();
         let id = self.m.current.clone();
@@ -91,7 +167,7 @@ impl App {
                 if *o == opts {
                     self.outcome = Some(out.clone());
                     self.outcome_for = id;
-                    self.stale = stale.clone();
+                    self.stale = *stale;
                     return;
                 }
             }
@@ -202,7 +278,7 @@ impl App {
         match r {
             Ok(id) => {
                 self.select_variant(&id);
-                self.status = format!("importata la variante «{}»", self.m.cur().name);
+                self.status = t!("importata la variante «{}»", "variant «{}» imported", self.m.cur().name);
             }
             Err(e) => self.status = e,
         }
@@ -235,21 +311,22 @@ impl App {
             self.select_variant(&first);
         }
         self.reapply();
-        self.status = format!("variante «{}» eliminata", old.name);
+        self.status = t!("variante «{}» eliminata", "variant «{}» deleted", old.name);
     }
 
     /// Correzione calcolata: profilo salvato nella variante (`store`) e grafici.
     pub(super) fn calc_done(&mut self, o: Outcome, id: String, opts: VarOpts, store: bool) {
         let Some(v) = self.m.variant(&id).cloned() else { return };
         let name = format!("{} – {}", self.project_name(), v.name);
-        let note = format!(
+        let note = t!(
             "da {} punti, {}",
+            "from {} points, {}",
             o.n_points,
             opts.options(o.settings.mic_calibrated).describe()
         );
         let p = profile(&o, &name, &note);
         let vd = self.var_dir(&id);
-        let mut stale = None;
+        let mut stale = false;
         if store {
             let r = std::fs::create_dir_all(&vd)
                 .map_err(|e| format!("{}: {e}", vd.display()))
@@ -269,16 +346,9 @@ impl App {
             // all'apertura: il profilo salvato è quello che dà il calcolo di oggi?
             let saved = self.load_profile(&id);
             let now = act_dsp::Profile::from_json(&p.to_json()).ok();
-            stale = match (saved, now) {
-                (Some(a), Some(b)) if a.config != b.config => Some(
-                    "il profilo salvato è stato calcolato con una versione precedente di ACT: i grafici mostrano il \
-                     calcolo di oggi. «Calcola» per aggiornare il profilo."
-                        .into(),
-                ),
-                _ => None,
-            };
+            stale = matches!((saved, now), (Some(a), Some(b)) if a.config != b.config);
         }
-        self.cache.insert(id.clone(), (opts, o.clone(), stale.clone()));
+        self.cache.insert(id.clone(), (opts, o.clone(), stale));
         if id == self.m.current {
             self.outcome = Some(o);
             self.outcome_for = id;
@@ -346,11 +416,10 @@ impl App {
     pub(super) fn variants_list(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
         self.listen_box(ui);
+        ui.add_space(4.0);
         ui.separator();
-        ui.label(RichText::new("Varianti").strong()).on_hover_text(
-            "ogni variante è una correzione con le sue scelte. Clic: la mostra; doppio clic: la mette in ascolto \
-             (led verde); tasto destro: rinomina",
-        );
+        ui.add_space(4.0);
+        stile::sezione(ui, tr!("Varianti", "Variants"), VARIANTS_HELP.s());
         let mut pick: Option<String> = None;
         let mut play: Option<String> = None;
         let mut del: Option<String> = None;
@@ -363,94 +432,65 @@ impl App {
             .cloned()
             .collect();
         if shown.is_empty() {
-            ui.label(RichText::new("nessuna: scegli in alto e premi «Calcola»").weak());
+            ui.label(RichText::new(tr!("nessuna", "none")).weak())
+                .aiuto(VARIANTS_HELP.s());
         }
-        egui::ScrollArea::vertical()
-            .id_salt("varianti")
-            .max_height(560.0)
-            .show(ui, |ui| {
-                for v in &shown {
-                    let sel = v.id == self.m.current;
-                    ui.horizontal(|ui| {
-                        ui.add_enabled_ui(!busy, |ui| {
-                            if ui
-                                .small_button("🗑")
-                                .on_hover_text("elimina questa variante (chiede conferma)")
-                                .clicked()
-                            {
-                                del = Some(v.id.clone());
-                            }
-                        });
-                        // led: verde = suona ora; spento = attiva ma engine spento o bypass
-                        let active = v.id == self.m.playing;
-                        let on = active && self.listening() && !self.bypass;
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                        if on {
-                            ui.painter()
-                                .circle_filled(rect.center(), 5.0, Color32::from_rgb(0x2e, 0xd0, 0x4a));
-                        } else if active {
-                            ui.painter().circle_stroke(
-                                rect.center(),
-                                4.5,
-                                egui::Stroke::new(1.0_f32, Color32::from_gray(140)),
-                            );
-                        }
-                        match (&mut self.rename, sel) {
-                            (Some(n), true) => {
-                                let r = ui.add(egui::TextEdit::singleline(n).desired_width(210.0));
-                                r.request_focus();
-                                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                    renamed = Some(n.trim().to_string());
-                                } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                                    renamed = Some(String::new());
-                                }
-                            }
-                            _ => {
-                                let mut t = RichText::new(&v.name);
-                                if v.imported.is_some() {
-                                    t = t.italics();
-                                }
-                                let r = ui.add_enabled(!busy, egui::Button::selectable(sel, t).wrap());
-                                let r = r.on_hover_text(if v.imported.is_some() {
-                                    "importata. Clic: mostra; doppio clic: in ascolto; tasto destro: rinomina"
-                                } else {
-                                    "clic: mostra; doppio clic: in ascolto; tasto destro: rinomina"
-                                });
-                                if r.double_clicked() {
-                                    pick = Some(v.id.clone());
-                                    play = Some(v.id.clone());
-                                } else if r.clicked() {
-                                    pick = Some(v.id.clone());
-                                }
-                                r.context_menu(|ui| {
-                                    if ui.button("Rinomina").clicked() {
-                                        pick = Some(v.id.clone());
-                                        self.rename = Some(v.name.clone());
-                                        ui.close();
-                                    }
-                                    if ui.button("Metti in ascolto").clicked() {
-                                        pick = Some(v.id.clone());
-                                        play = Some(v.id.clone());
-                                        ui.close();
-                                    }
-                                });
-                            }
-                        }
-                    });
-                    // riassunto sotto il nome: verifica, oppure da dove viene
-                    let info = if let Some(imp) = &v.imported {
-                        format!("importata da {}", imp.from)
-                    } else if let Some(r) = &v.verify {
-                        let l: Vec<String> = r.iter().map(|x| format!("{} {:.2}", pos_of(x.ch), x.after)).collect();
-                        format!("verifica: {} dB", l.join(", "))
-                    } else {
-                        String::new()
-                    };
-                    if !info.is_empty() {
-                        ui.indent(&v.id, |ui| ui.label(RichText::new(info).small().weak()));
+        for v in &shown {
+            let sel = v.id == self.m.current;
+            // spia: verde = suona ora; cerchio = scelta per l'ascolto ma engine spento o bypass
+            let active = v.id == self.m.playing;
+            let led = if active && self.listening() && !self.bypass {
+                Led::Acceso
+            } else if active {
+                Led::Pronto
+            } else {
+                Led::Niente
+            };
+            if let (Some(n), true) = (&mut self.rename, sel) {
+                ui.horizontal(|ui| {
+                    stile::led(ui, led);
+                    let r = ui.add(egui::TextEdit::singleline(n).desired_width(f32::INFINITY));
+                    r.request_focus();
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        renamed = Some(n.trim().to_string());
+                    } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        renamed = Some(String::new());
                     }
+                });
+                continue;
+            }
+            // riassunto sotto il nome: verifica, oppure da dove viene
+            let info = if let Some(imp) = &v.imported {
+                t!("importata da {}", "imported from {}", imp.from)
+            } else if let Some(r) = &v.verify {
+                let l: Vec<String> = r.iter().map(|x| format!("{} {:.2}", pos_of(x.ch), x.after)).collect();
+                t!("verifica {} dB", "check {} dB", l.join(" · "))
+            } else {
+                String::new()
+            };
+            let (r, trash) = variant_row(ui, !busy, sel, led, &v.name, &info);
+            if trash {
+                del = Some(v.id.clone());
+            }
+            if r.double_clicked() {
+                pick = Some(v.id.clone());
+                play = Some(v.id.clone());
+            } else if r.clicked() {
+                pick = Some(v.id.clone());
+            }
+            r.context_menu(|ui| {
+                if ui.button(tr!("Rinomina", "Rename")).clicked() {
+                    pick = Some(v.id.clone());
+                    self.rename = Some(v.name.clone());
+                    ui.close();
+                }
+                if ui.button(tr!("Metti in ascolto", "Play")).clicked() {
+                    pick = Some(v.id.clone());
+                    play = Some(v.id.clone());
+                    ui.close();
                 }
             });
+        }
         if let Some(n) = renamed {
             if !n.is_empty() {
                 self.m.cur_mut().name = n;
@@ -468,10 +508,18 @@ impl App {
         if del.is_some() {
             self.confirm_delete = del;
         }
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         if ui
-            .add_enabled(!busy, egui::Button::new("Importa da EasyEffects…"))
-            .on_hover_text("nuova variante con l'equalizzatore di un preset di EasyEffects, da ascoltare a confronto con le correzioni di ACT")
+            .add_enabled(
+                !busy,
+                egui::Button::new(tr!("Importa da EasyEffects…", "Import from EasyEffects…")),
+            )
+            .aiuto(tr!(
+                "Nuova variante dall'equalizzatore di un preset di EasyEffects\nDa ascoltare a confronto con le \
+                 correzioni di ACT, o da usare senza misure (per esempio per le cuffie).",
+                "New variant from the equalizer of an EasyEffects preset\nTo compare by ear with ACT's corrections, \
+                 or to use without measurements (for headphones, for example)."
+            ))
             .clicked()
         {
             self.pick(PickKind::EePreset, paths::easyeffects_presets());
@@ -488,17 +536,18 @@ impl App {
         let mut choice = None;
         egui::Modal::new(egui::Id::new("elimina_variante")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.heading("Eliminare la variante?");
-            ui.label(format!(
+            ui.heading(tr!("Eliminare la variante?", "Delete the variant?"));
+            ui.label(t!(
                 "«{}»: profilo e verifica si perdono (nel file si perdono quando salvi il progetto).",
+                "«{}»: its profile and check are lost (in the file, only once you save the project).",
                 v.name
             ));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Elimina").strong()).clicked() {
+                if ui.add(stile::pericolo(tr!("Elimina", "Delete"), ui)).clicked() {
                     choice = Some(true);
                 }
-                if ui.button("Annulla").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(tr!("Annulla", "Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     choice = Some(false);
                 }
             });
@@ -513,61 +562,52 @@ impl App {
         }
     }
 
-    pub(super) fn tab_correzione(&mut self, ui: &mut egui::Ui) {
+    /// Scheda Correzione: a sinistra ascolto e varianti, a destra scelte e grafici.
+    pub(super) fn tab_correzione(&mut self, ctx: &egui::Context) {
         let (has_pts, has_noise) = (self.has_source("punti"), self.has_source("rumore"));
-        if !has_pts && !has_noise {
-            ui.label(format!(
-                "Nessuna misura: per calcolare una correzione misura prima (almeno un punto con lo sweep, meglio 5–9, \
-                 oppure il rumore in movimento). Senza misure puoi importare un preset di EasyEffects, per esempio per \
-                 le cuffie, e metterlo in ascolto sull'uscita del progetto: {} (si sceglie nella scheda Misura).",
-                self.real_out()
-            ));
+        side(ctx, "lato_correzione", 292.0, |ui| self.variants_list(ui));
+        page(ctx, |ui| {
+            if !has_pts && !has_noise {
+                if self.m.cur().imported.is_some() {
+                    self.imported_view(ui);
+                } else {
+                    stile::vuoto(
+                        ui,
+                        tr!("Nessuna misura", "No measurements"),
+                        tr!(
+                            "Misura almeno un punto (scheda Misura), oppure importa un preset di EasyEffects",
+                            "Measure at least one point (Measure tab), or import an EasyEffects preset"
+                        ),
+                    );
+                }
+                return;
+            }
+            self.options_panel(ui, has_pts, has_noise);
+            ui.add_space(2.0);
             ui.separator();
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(270.0);
-                    self.variants_list(ui);
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    if self.m.cur().imported.is_some() {
-                        self.imported_view(ui);
-                    }
-                });
-            });
-            return;
-        }
-        self.options_panel(ui, has_pts, has_noise);
-        ui.separator();
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(270.0);
-                self.variants_list(ui);
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                egui::ScrollArea::vertical().id_salt("vista").show(ui, |ui| {
-                    let v = self.m.cur();
-                    let shown = if v.imported.is_some() {
-                        self.imported_view(ui);
-                        true
-                    } else if v.calc.as_ref() == Some(&v.opts) {
-                        self.correction_view(ui);
-                        true
-                    } else {
-                        self.preview_view(ui);
-                        false
-                    };
-                    if !self.engine_log.is_empty() {
-                        ui.label(RichText::new("Engine").strong());
-                        log_view(ui, "log_engine", &self.engine_log, 110.0);
-                    }
-                    if shown {
-                        ui.separator();
-                        self.verif_section(ui);
-                    }
-                });
-            });
+            ui.add_space(2.0);
+            let v = self.m.cur();
+            let shown = if v.imported.is_some() {
+                self.imported_view(ui);
+                true
+            } else if v.calc.as_ref() == Some(&v.opts) {
+                self.correction_view(ui);
+                true
+            } else {
+                self.preview_view(ui);
+                false
+            };
+            if shown {
+                self.verif_section(ui);
+            }
+            log_section(
+                ui,
+                "log_engine",
+                tr!("Registro dell'engine", "Engine log"),
+                &self.engine_log,
+                110.0,
+                false,
+            );
         });
     }
 
@@ -581,192 +621,100 @@ impl App {
         } else if o.source != "rumore" && !has_pts {
             o.source = "rumore".into();
         }
+        if o.eq == "drizza" && o.link == "sopra" {
+            o.link = "separati".into();
+        }
+        let help = self.calc_help();
+        let running = self.calc_rx.is_some().then_some(self.verifying);
+        let mut go = false;
         ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(!busy, |ui| {
-                ui.label("Misure");
-                ui.add_enabled_ui(has_pts, |ui| {
-                    ui.selectable_value(&mut o.source, "punti".into(), "sweep nei punti")
-                        .on_disabled_hover_text("nessun punto misurato con lo sweep");
-                });
-                ui.add_enabled_ui(has_noise, |ui| {
-                    ui.selectable_value(&mut o.source, "rumore".into(), "rumore in movimento")
-                        .on_hover_text(NOISE_HELP)
-                        .on_disabled_hover_text("nessuna misura col rumore (scheda Misura)");
-                });
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(!busy, |ui| {
-                ui.label("Curva obiettivo");
-                let cur = act_session::curve_name(&o.target);
-                egui::ComboBox::from_id_salt("curva")
-                    .selected_text(cur)
-                    .width(220.0)
-                    .show_ui(ui, |ui| {
-                        for p in PRESETS {
-                            ui.selectable_value(&mut o.target, p.id.to_string(), p.name);
-                            if let Some(d) = act_session::DIRECT_CURVES.iter().find(|d| d.2 == p.id) {
-                                ui.selectable_value(&mut o.target, d.0.to_string(), d.1)
-                                    .on_hover_text(DIRECT_HELP);
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(DIRECT_HELP);
-                ui.label("EQ");
-                let cur = EQ_METHODS.iter().find(|m| m.0 == o.eq).map_or(o.eq.as_str(), |m| m.1);
-                egui::ComboBox::from_id_salt("eq")
-                    .selected_text(cur)
-                    .width(150.0)
-                    .show_ui(ui, |ui| {
-                        for (id, name, help) in EQ_METHODS {
-                            ui.selectable_value(&mut o.eq, id.to_string(), name).on_hover_text(help);
-                        }
-                    });
-                if o.eq == "drizza" {
-                    if o.link == "sopra" {
-                        o.link = "separati".into();
-                    }
-                    ui.label("Quantità");
-                    ui.add(
-                        egui::DragValue::new(&mut o.amount)
-                            .range(0.0..=150.0)
-                            .suffix(" %")
-                            .speed(1.0),
-                    )
-                    .on_hover_text(DRIZZA_AMOUNT_HELP);
-                    ui.label("L e R");
-                    ui.selectable_value(&mut o.link, "separati".into(), "un profilo per cassa")
-                        .on_hover_text("«Dual Mono» di Drizza: ogni cassa corretta verso la sua media");
-                    ui.selectable_value(&mut o.link, "tutti".into(), "un profilo per tutte")
-                        .on_hover_text("«Stereo Linked» di Drizza: stessa correzione, dalle casse misurate insieme");
-                } else {
-                    ui.label("Intensità");
-                    egui::ComboBox::from_id_salt("int")
-                        .selected_text(intensity_name(&o.intensity))
-                        .show_ui(ui, |ui| {
-                            for (id, name) in INTENSITIES {
-                                ui.selectable_value(&mut o.intensity, id.into(), name);
-                            }
-                        });
-                    ui.label("Bande");
-                    ui.add(egui::DragValue::new(&mut o.bands).range(1..=40).speed(0.1))
-                        .on_hover_text(
-                            "campane per canale, al massimo: il calcolo si ferma prima se un'altra non serve. \
-                             Con L e R uguali sopra una frequenza, le campane comuni contano nel totale.",
-                        );
-                    ui.label("L e R");
-                    ui.selectable_value(&mut o.link, "separati".into(), "separati");
-                    ui.selectable_value(&mut o.link, "sopra".into(), "uguali sopra");
-                    if o.link == "sopra" {
-                        ui.add(
-                            egui::DragValue::new(&mut o.link_above)
-                                .range(100.0..=2000.0)
-                                .suffix(" Hz")
-                                .speed(10.0),
-                        );
-                    }
-                    ui.selectable_value(&mut o.link, "tutti".into(), "tutti uguali");
-                }
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
-            if o.eq == "drizza" {
-                ui.label(
-                    RichText::new(
-                        "Drizza: 16 bande fisse da 25 Hz a 18 kHz, verso la media delle bande; niente livelli né ritardi fra le casse",
-                    )
-                    .small()
-                    .weak(),
-                );
-                return;
+            ui.spacing_mut().item_spacing = egui::vec2(14.0, 8.0);
+            // tutto in una riga che va a capo: niente gruppi annidati
+            if busy {
+                ui.disable();
             }
-            ui.add_enabled_ui(!busy, |ui| {
-                let mut lo = o.range_lo.is_some();
-                if ui.checkbox(&mut lo, "zona da").changed() {
-                    o.range_lo = lo.then_some(DEFAULT_RANGE.0);
-                }
-                if let Some(v) = &mut o.range_lo {
-                    ui.add(egui::DragValue::new(v).range(15.0..=500.0).suffix(" Hz"));
-                }
-                let mut hi = o.range_hi.is_some();
-                if ui.checkbox(&mut hi, "zona fino a").changed() {
-                    o.range_hi = hi.then_some(DEFAULT_RANGE.1);
-                }
-                if let Some(v) = &mut o.range_hi {
-                    ui.add(
-                        egui::DragValue::new(v)
-                            .range(1000.0..=20000.0)
-                            .suffix(" Hz")
-                            .speed(50.0),
-                    );
-                }
-                ui.label(RichText::new("(senza spunta: trovata dalle misure)").small().weak());
+            choices(ui, &mut self.m.cur_mut().opts, has_pts, has_noise, |ui| {
+                go = calc_button(ui, busy, &help, running);
             });
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(!busy, |ui| {
-                if ui
-                    .button(RichText::new("Calcola").strong())
-                    .on_hover_text(
-                        "calcola la correzione con queste scelte in una nuova variante, chiamata con le scelte \
-                         (se c'è già una variante con le stesse scelte, ricalcola quella)",
-                    )
-                    .clicked()
-                {
-                    self.calc_new();
-                }
-            });
-            if self.calc_rx.is_some() {
-                ui.spinner();
-                ui.label(if self.verifying { "verifica…" } else { "calcolo…" });
-            } else {
-                let v = self.m.cur();
-                let o = &v.opts;
-                let same = self
-                    .m
-                    .variants
-                    .iter()
-                    .find(|x| x.imported.is_none() && x.calc.as_ref() == Some(o));
-                let t = match same {
-                    Some(x) => format!("ricalcola «{}»", x.name),
-                    None => format!("crea la variante «{}»", self.m.free_name(&auto_name(o))),
-                };
-                ui.label(RichText::new(t).weak());
-            }
-        });
+        if go {
+            self.calc_new();
+        }
         if !self.calc_err.is_empty() {
-            ui.colored_label(Color32::RED, &self.calc_err);
+            stile::riga_errore(ui, &self.calc_err);
         }
     }
 
-    /// Correzione della variante scelta: verifica, esportazione, tabella, grafico, campane.
+    /// Popup di «Calcola»: la variante che crea o ricalcola.
+    fn calc_help(&self) -> String {
+        let o = &self.m.cur().opts;
+        let same = self
+            .m
+            .variants
+            .iter()
+            .find(|x| x.imported.is_none() && x.calc.as_ref() == Some(o));
+        match same {
+            Some(x) => t!(
+                "Ricalcola «{}»\nQueste scelte hanno già una variante.",
+                "Recalculate «{}»\nA variant with these settings already exists.",
+                x.name
+            ),
+            None => t!(
+                "Crea la variante «{}»\nCalcola la correzione con queste scelte.",
+                "Create the variant «{}»\nCalculates the correction with these settings.",
+                self.m.free_name(&auto_name(o))
+            ),
+        }
+    }
+
+    /// Correzione della variante scelta: verifica, esportazione, grafico, tabella, campane.
     pub(super) fn correction_view(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
         let has_out = self.outcome.is_some() && self.outcome_for == self.m.current;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(&self.m.cur().name).strong().size(15.0));
-            ui.add_enabled_ui(!busy, |ui| {
-                let loo = has_out && self.m.cur().opts.source != "rumore";
-                if ui
-                    .add_enabled(loo, egui::Button::new("Verifica (lascia fuori uno)"))
-                    .on_disabled_hover_text("serve la misura con lo sweep in almeno 3 punti (col rumore in movimento c'è una misura sola)")
-                    .on_hover_text("per ogni punto: correzione calcolata senza quel punto, scarto dalla curva in quel punto. Dice quanto la correzione regge dove non hai misurato. Qualche secondo.")
-                    .clicked()
-                {
-                    self.start_verify();
-                }
-                if ui
-                    .add_enabled(has_out, egui::Button::new("Esporta file…"))
-                    .on_hover_text("Equalizer APO, REW, CamillaDSP, miniDSP, FIR… nella cartella che scegli")
-                    .clicked()
-                {
-                    self.pick(PickKind::Export, self.settings.export_dir.clone());
-                }
-            });
+        let name = self.m.cur().name.clone();
+        title_row(ui, &name, "", |ui| {
+            if ui
+                .add_enabled(!busy && has_out, egui::Button::new(tr!("Esporta…", "Export…")))
+                .aiuto(tr!(
+                    "Esporta per altri programmi\nEqualizer APO, REW, CamillaDSP, miniDSP, FIR… nella cartella che \
+                     scegli",
+                    "Export for other programs\nEqualizer APO, REW, CamillaDSP, miniDSP, FIR… into the folder you \
+                     choose"
+                ))
+                .clicked()
+            {
+                self.pick(PickKind::Export, self.settings.export_dir.clone());
+            }
+            let loo = has_out && self.m.cur().opts.source != "rumore";
+            if ui
+                .add_enabled(!busy && loo, egui::Button::new(tr!("Verifica", "Check")))
+                .aiuto_o(
+                    LOO_HELP.s(),
+                    if loo || busy {
+                        LOO_HELP.s()
+                    } else {
+                        tr!(
+                            "Verifica «lascia fuori uno»\nServe la misura con lo sweep in almeno 3 punti (col rumore \
+                             in movimento c'è una misura sola).",
+                            "Leave-one-out check\nNeeds the sweep measurement at 3 points or more (with moving-mic \
+                             noise there is only one measurement)."
+                        )
+                    },
+                )
+                .clicked()
+            {
+                self.start_verify();
+            }
         });
-        if let Some(s) = &self.stale {
-            ui.colored_label(WARN, s);
+        if self.stale {
+            stile::riga_avviso(
+                ui,
+                tr!(
+                    "profilo di una versione precedente: «Calcola» per aggiornarlo",
+                    "profile from an earlier version: «Calculate» to update it"
+                ),
+                STALE_HELP.s(),
+            );
         }
         if !has_out {
             return;
@@ -774,102 +722,103 @@ impl App {
         let Some(o) = &self.outcome else { return };
         let verify = self.m.cur().verify.clone();
         for n in &o.notes {
-            ui.colored_label(WARN, format!("⚠ {n}"));
+            stile::riga_avviso(ui, n, "");
         }
         let (_, head) = act_session::graph(o);
-        ui.separator();
-        egui::Grid::new("riassunto")
-            .striped(true)
-            .num_columns(8)
-            .show(ui, |ui| {
-                for h in [
-                    "Canale",
-                    "Livello",
-                    "Ritardo",
-                    "Campane",
-                    "Zona",
-                    "Scarto dalla curva\nprima / dopo",
-                    "Verifica (lascia fuori uno)\nprima / dopo",
-                    "di cui bassi 30–200 Hz\nprima / dopo",
-                ] {
-                    ui.label(RichText::new(h).strong());
-                }
-                ui.end_row();
-                for r in &o.cal.channels {
-                    ui.label(o.name_of(r.ch));
-                    ui.label(format!("{:+.1} dB", r.trim_db));
-                    ui.label(format!(
-                        "{:.2} ms{}",
-                        r.delay_ms,
-                        r.dist_cm.map_or(String::new(), |d| format!(" ({d:+.0} cm)"))
-                    ));
-                    ui.label(format!("{}", r.filters.len()));
-                    ui.label(format!("{}–{} Hz", plot::fmt_hz(r.range.0), plot::fmt_hz(r.range.1)));
-                    ui.label(format!(
-                        "{:.1} / {:.1} dB",
-                        rms_dev(&r.smoothed, &r.target, r.range),
-                        rms_dev(&r.predicted, &r.target, r.range)
-                    ));
-                    match verify.as_ref().and_then(|v| v.iter().find(|x| x.ch == r.ch)) {
-                        Some(v) => {
-                            ui.label(format!("{:.2} / {:.2} dB", v.before, v.after));
-                            ui.label(format!("{:.2} / {:.2} dB", v.before_lo, v.after_lo));
-                        }
-                        None => {
-                            ui.label("—");
-                            ui.label("—");
-                        }
-                    }
-                    ui.end_row();
-                }
-            });
         let src = if self.m.cur().opts.source == "rumore" {
-            "misura col rumore in movimento".to_string()
+            tr!("rumore in movimento", "moving-mic noise").to_string()
         } else {
-            format!("{} punti", o.n_points)
+            t!("{} punti", "{} points", o.n_points)
         };
-        ui.label(format!(
-            "{src}, impianto {}, margine contro la saturazione {head:.1} dB (tolto dal volume generale)",
-            o.layout.name()
-        ));
-        ui.separator();
-        let names: Vec<&str> = o.cal.channels.iter().map(|r| o.name_of(r.ch)).collect();
+        let names: Vec<String> = o.cal.channels.iter().map(|r| o.name_of(r.ch).to_string()).collect();
         self.sel_ch = self.sel_ch.min(names.len().saturating_sub(1));
         ui.horizontal(|ui| {
-            for (i, n) in names.iter().enumerate() {
-                ui.selectable_value(&mut self.sel_ch, i, RichText::new(*n).size(15.0));
-            }
+            channel_picker(ui, &mut self.sel_ch, &names);
+            ui.label(stile::tenue(t!(
+                "{src} · impianto {} · margine {head:.1} dB",
+                "{src} · {} system · headroom {head:.1} dB",
+                o.layout.name()
+            )))
+            .aiuto(tr!(
+                "Margine: quanto ACT toglie dal volume generale perché la correzione non saturi",
+                "Headroom: how much ACT takes off the overall volume so that the correction does not clip"
+            ));
         });
+        ui.add_space(2.0);
         let r = &o.cal.channels[self.sel_ch];
         let g = grid();
         let eq: Vec<f64> = peq_response(&r.filters, g, o.fs);
         // tutto relativo all'obiettivo nella banda dei livelli: la curva obiettivo a 0 dB a 1 kHz
         let off = r.target[g.iter().position(|&f| f >= 1000.0).unwrap_or(0)];
         let rel = |v: &[f64]| v.iter().map(|x| x - off).collect::<Vec<f64>>();
-        let mut curves = vec![
-            Curve::new("misura (media dei punti)", Color32::from_gray(150), g, &rel(&r.meas)).width(1.0),
-            Curve::new("misura smussata", SERIES[0], g, &rel(&r.smoothed)),
-            Curve::new("obiettivo", Color32::from_gray(200), g, &rel(&r.target)).dashed(),
-            Curve::new("prevista con la correzione", SERIES[2], g, &rel(&r.predicted)).width(2.5),
+        let mut curves = Vec::new();
+        if let Some((lo, hi)) = &r.spread {
+            // stesso nome: una voce sola nella legenda
+            for v in [lo, hi] {
+                curves.push(
+                    Curve::new(
+                        tr!("dispersione fra i punti", "spread between points"),
+                        stile::curva_dispersione(ui),
+                        g,
+                        &rel(v),
+                    )
+                    .width(1.0),
+                );
+            }
+        }
+        curves.extend([
             Curve::new(
-                "correzione (EQ)",
+                tr!("misura (media dei punti)", "measurement (average of points)"),
+                stile::curva_grezza(ui),
+                g,
+                &rel(&r.meas),
+            )
+            .width(1.0),
+            Curve::new(
+                tr!("misura smussata", "smoothed measurement"),
+                SERIES[0],
+                g,
+                &rel(&r.smoothed),
+            ),
+            Curve::new(
+                tr!("obiettivo", "target"),
+                stile::curva_obiettivo(ui),
+                g,
+                &rel(&r.target),
+            )
+            .dashed(),
+            Curve::new(
+                tr!("prevista con la correzione", "predicted with correction"),
+                SERIES[2],
+                g,
+                &rel(&r.predicted),
+            )
+            .width(2.5),
+            // più in basso per non coprire le altre curve
+            Curve::new(
+                tr!("correzione (EQ, −20 dB)", "correction (EQ, −20 dB)"),
                 SERIES[1],
                 g,
                 &eq.iter().map(|e| e - 20.0).collect::<Vec<_>>(),
             ),
-        ];
+        ]);
         if let Some(d) = &r.direct {
             // solo sopra la transizione: sotto la finestra corta non dice nulla
             let from = g.iter().position(|&f| f >= act_core::compute::DIRECT_FROM).unwrap_or(0);
             let with_eq: Vec<f64> = d.iter().zip(&eq).map(|(a, b)| a + b).collect();
             curves.push(
-                Curve::new("suono diretto (stimato)", SERIES[3], &g[from..], &rel(&d[from..]))
-                    .dashed()
-                    .width(1.5),
+                Curve::new(
+                    tr!("suono diretto (stimato)", "direct sound (estimated)"),
+                    SERIES[3],
+                    &g[from..],
+                    &rel(&d[from..]),
+                )
+                .dashed()
+                .width(1.5),
             );
             curves.push(
                 Curve::new(
-                    "suono diretto con la correzione",
+                    tr!("suono diretto con la correzione", "direct sound with correction"),
                     SERIES[3],
                     &g[from..],
                     &rel(&with_eq[from..]),
@@ -877,52 +826,118 @@ impl App {
                 .width(2.0),
             );
         }
-        if let Some((lo, hi)) = &r.spread {
-            curves.push(
-                Curve::new("dispersione fra i punti (min)", Color32::from_gray(110), g, &rel(lo))
-                    .dashed()
-                    .width(1.0),
-            );
-            curves.push(
-                Curve::new("dispersione fra i punti (max)", Color32::from_gray(110), g, &rel(hi))
-                    .dashed()
-                    .width(1.0),
-            );
-        }
-        let sel = names[self.sel_ch];
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width((ui.available_width() - 230.0).max(400.0));
-                freq_plot_zone(ui, "corr", 460.0, &curves, Some((-38.0, 30.0)), Some(r.range));
-                ui.label(
-                    RichText::new("La correzione (EQ) è disegnata 20 dB più in basso per non coprire le altre curve.")
-                        .small()
-                        .weak(),
-                );
-            });
-            ui.vertical(|ui| {
-                ui.label(RichText::new(format!("Campane di {sel}")).strong());
-                egui::ScrollArea::vertical()
-                    .id_salt("campane")
-                    .max_height(420.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("campane").striped(true).num_columns(3).show(ui, |ui| {
-                            ui.label("Hz");
-                            ui.label("Q");
-                            ui.label("dB");
-                            ui.end_row();
-                            let mut fs: Vec<_> = r.filters.iter().collect();
-                            fs.sort_by(|a, b| a.f.total_cmp(&b.f));
-                            for f in fs {
-                                ui.label(format!("{:.1}", f.f));
-                                ui.label(format!("{:.2}", f.q));
-                                ui.label(format!("{:+.1}", f.g));
-                                ui.end_row();
+        // spazio per la tabella e le sezioni richiuse sotto il grafico
+        let sections = if self.engine_log.is_empty() { 2.0 } else { 3.0 };
+        let below = 26.0 * (names.len() + 1) as f32 + 32.0 * sections + 12.0;
+        let h = (ui.available_height() - below).max(300.0);
+        freq_plot_zone(ui, "corr", h, &curves, Some((-38.0, 30.0)), Some(r.range));
+        ui.add_space(4.0);
+        // in una finestra stretta la tabella scorre di lato
+        egui::ScrollArea::horizontal().id_salt("riassunto").show(ui, |ui| {
+            egui::Grid::new("riassunto")
+                .num_columns(8)
+                .min_row_height(20.0)
+                .spacing([26.0, 4.0])
+                .show(ui, |ui| {
+                    for (h, help) in [
+                        (tr!("Canale", "Channel"), ""),
+                        (
+                            tr!("Livello", "Level"),
+                            tr!("Ritocco del livello di questa cassa", "Level trim for this speaker"),
+                        ),
+                        (
+                            tr!("Ritardo", "Delay"),
+                            tr!(
+                                "Ritardo aggiunto a questa cassa, e la distanza che compensa",
+                                "Delay added to this speaker, and the distance it compensates"
+                            ),
+                        ),
+                        (
+                            tr!("Campane", "Bells"),
+                            tr!("Quante campane usa la correzione", "How many bells the correction uses"),
+                        ),
+                        (
+                            tr!("Zona", "Range"),
+                            tr!(
+                                "Dove la correzione agisce: le linee tratteggiate nel grafico",
+                                "Where the correction acts: the dashed lines in the graph"
+                            ),
+                        ),
+                        (
+                            tr!("Scarto", "Deviation"),
+                            tr!(
+                                "Scarto dalla curva obiettivo nella zona, prima → dopo la correzione",
+                                "Deviation from the target curve within the range, before → after the correction"
+                            ),
+                        ),
+                        (tr!("Verifica", "Check"), LOO_HELP.s()),
+                        (
+                            tr!("Verifica nei bassi", "Check, bass"),
+                            tr!(
+                                "Come la verifica, solo da 30 a 200 Hz",
+                                "Like the check, only from 30 to 200 Hz"
+                            ),
+                        ),
+                    ] {
+                        let l = ui.label(stile::tenue(h));
+                        if !help.is_empty() {
+                            l.aiuto(help);
+                        }
+                    }
+                    ui.end_row();
+                    for r in &o.cal.channels {
+                        ui.label(RichText::new(o.name_of(r.ch)).strong());
+                        ui.label(format!("{:+.1} dB", r.trim_db));
+                        ui.label(format!(
+                            "{:.2} ms{}",
+                            r.delay_ms,
+                            r.dist_cm.map_or(String::new(), |d| format!(" ({d:+.0} cm)"))
+                        ));
+                        ui.label(format!("{}", r.filters.len()));
+                        ui.label(format!("{}–{} Hz", plot::fmt_hz(r.range.0), plot::fmt_hz(r.range.1)));
+                        ui.label(format!(
+                            "{:.1} → {:.1} dB",
+                            rms_dev(&r.smoothed, &r.target, r.range),
+                            rms_dev(&r.predicted, &r.target, r.range)
+                        ));
+                        match verify.as_ref().and_then(|v| v.iter().find(|x| x.ch == r.ch)) {
+                            Some(v) => {
+                                ui.label(format!("{:.2} → {:.2} dB", v.before, v.after));
+                                ui.label(format!("{:.2} → {:.2} dB", v.before_lo, v.after_lo));
                             }
-                        });
-                    });
-            });
+                            None => {
+                                for _ in 0..2 {
+                                    ui.label(RichText::new("–").weak()).aiuto(tr!(
+                                        "Non ancora fatta: pulsante «Verifica»",
+                                        "Not done yet: «Check» button"
+                                    ));
+                                }
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
         });
+        ui.add_space(4.0);
+        let mut fs: Vec<_> = r.filters.iter().collect();
+        fs.sort_by(|a, b| a.f.total_cmp(&b.f));
+        let rows: Vec<[String; 4]> = fs
+            .iter()
+            .map(|f| {
+                [
+                    String::new(),
+                    format!("{:.1}", f.f),
+                    format!("{:.2}", f.q),
+                    format!("{:+.1}", f.g),
+                ]
+            })
+            .collect();
+        filters_section(
+            ui,
+            "campane",
+            &t!("Campane di {}", "Bells of {}", names[self.sel_ch]),
+            &rows,
+        );
     }
 
     /// Media misurata per uscita delle misure scelte (sweep nei punti o rumore).
@@ -945,18 +960,21 @@ impl App {
         if means.is_empty() {
             return;
         }
-        let what = if self.m.cur().calc.is_some() {
-            format!("Scelte cambiate rispetto a «{}»", self.m.cur().name)
+        let name = self.m.cur().name.clone();
+        let spiega = PREVIEW_HELP.s();
+        if self.m.cur().calc.is_some() {
+            title_row(
+                ui,
+                tr!("Anteprima, scelte cambiate", "Preview, settings changed"),
+                &t!(
+                    "{spiega} Scelte cambiate rispetto a «{name}».",
+                    "{spiega} Settings differ from «{name}»."
+                ),
+                |_| {},
+            );
         } else {
-            "Anteprima".to_string()
-        };
-        ui.label(RichText::new(what).strong().size(15.0));
-        ui.label(
-            RichText::new(
-                "Misura e curva obiettivo con queste scelte; «Calcola» aggiunge correzione, risposta prevista e campane.",
-            )
-            .small(),
-        );
+            title_row(ui, tr!("Anteprima", "Preview"), PREVIEW_HELP.s(), |_| {});
+        }
         let g = grid();
         let direct = act_session::DIRECT_CURVES.iter().find(|d| d.0 == o.target);
         let smoothed: Vec<Vec<f64>> = means.iter().map(|(_, m)| act_core::autoeq::smooth_eq(m)).collect();
@@ -968,12 +986,18 @@ impl App {
         }
         .on_grid();
         self.sel_ch = self.sel_ch.min(means.len() - 1);
+        let names: Vec<String> = means.iter().map(|(n, _)| n.clone()).collect();
         ui.horizontal(|ui| {
-            for (i, (n, _)) in means.iter().enumerate() {
-                ui.selectable_value(&mut self.sel_ch, i, RichText::new(n).size(15.0));
+            channel_picker(ui, &mut self.sel_ch, &names);
+            if self.m.system.cal_file.is_empty() && o.eq != "drizza" {
+                ui.label(stile::tenue(tr!(
+                    "senza calibrazione del microfono: niente aumenti sopra 8 kHz",
+                    "no microphone calibration: no boost above 8 kHz"
+                )));
             }
         });
-        let (name, m) = &means[self.sel_ch];
+        ui.add_space(2.0);
+        let (_, m) = &means[self.sel_ch];
         let sm = &smoothed[self.sel_ch];
         // obiettivo al livello della misura (300–2000 Hz, come il calcolo), tutto riferito
         // all'obiettivo a 1 kHz
@@ -984,66 +1008,59 @@ impl App {
         let rel = |v: &[f64], d: f64| v.iter().map(|x| x + d - off).collect::<Vec<f64>>();
         let curves = vec![
             Curve::new(
-                "misura (media dei punti)",
-                Color32::from_gray(150),
+                tr!("misura (media dei punti)", "measurement (average of points)"),
+                stile::curva_grezza(ui),
                 g,
                 &rel(&smooth(m, 12.0), 0.0),
             )
             .width(1.0),
-            Curve::new("misura smussata", SERIES[0], g, &rel(sm, 0.0)),
-            Curve::new("obiettivo", Color32::from_gray(200), g, &rel(&tgt, shift)).dashed(),
+            Curve::new(
+                tr!("misura smussata", "smoothed measurement"),
+                SERIES[0],
+                g,
+                &rel(sm, 0.0),
+            ),
+            Curve::new(
+                tr!("obiettivo", "target"),
+                stile::curva_obiettivo(ui),
+                g,
+                &rel(&tgt, shift),
+            )
+            .dashed(),
         ];
         let zone = match (o.range_lo, o.range_hi) {
             (None, None) => None,
             (lo, hi) => Some((lo.unwrap_or(20.0), hi.unwrap_or(20000.0))),
         };
-        freq_plot_zone(ui, "anteprima", 460.0, &curves, Some((-38.0, 30.0)), zone);
-        let mut notes = Vec::new();
-        if o.range_lo.is_none() || o.range_hi.is_none() {
-            notes.push(
-                "zona senza limite a mano da un lato: lo trova il calcolo (le linee compaiono dopo «Calcola»)"
-                    .to_string(),
-            );
-        }
-        if direct.is_some() {
-            notes.push(
-                "sul suono diretto: sopra 500 Hz l'obiettivo vale per il suono diretto, stimato nel calcolo".into(),
-            );
-        }
-        if self.m.system.cal_file.is_empty() && o.eq != "drizza" {
-            notes.push("senza calibrazione del microfono niente aumenti sopra 8 kHz".into());
-        }
-        for n in notes {
-            ui.label(RichText::new(format!("{name}: {n}")).small().weak());
-        }
+        let h = (ui.available_height() - 12.0).max(300.0);
+        freq_plot_zone(ui, "anteprima", h, &curves, Some((-38.0, 30.0)), zone);
     }
 
     /// Scheda Correzione per una variante importata: da dove viene, avvisi, EQ e risposta prevista.
     pub(super) fn imported_view(&mut self, ui: &mut egui::Ui) {
         let v = self.m.cur().clone();
         let Some(imp) = &v.imported else { return };
-        ui.label(format!("Variante importata da {}: {}", imp.from, imp.file));
-        ui.label(
-            RichText::new(
-                "Il profilo è quello del file e qui non si calcola. Doppio clic nell'elenco per ascoltarla, allo stesso \
-                 volume percepito delle correzioni di ACT e del bypass.",
-            )
-            .small(),
+        let from = t!(
+            "Variante importata da {}\n{}. Il profilo è quello del file: qui non si calcola. In ascolto ha lo stesso \
+             volume percepito delle correzioni di ACT e del bypass.",
+            "Variant imported from {}\n{}. The profile is the one in the file: nothing is calculated here. It plays \
+             at the same perceived volume as ACT's corrections and the bypass.",
+            imp.from,
+            imp.file
         );
+        title_row(ui, &v.name, &from, |_| {});
         for w in &imp.warnings {
-            ui.colored_label(WARN, format!("non riprodotto: {w}"));
+            stile::riga_avviso(ui, &t!("non riprodotto: {w}", "not reproduced: {w}"), "");
         }
         let Some(p) = self.load_profile(&v.id) else {
-            ui.colored_label(Color32::from_rgb(0xd0, 0x30, 0x30), "manca il profilo della variante");
+            stile::riga_errore(
+                ui,
+                tr!("manca il profilo della variante", "the variant's profile is missing"),
+            );
             return;
         };
         self.sel_ch = self.sel_ch.min(p.outputs.len().saturating_sub(1));
-        ui.horizontal(|ui| {
-            ui.label("Canale");
-            for (i, n) in p.outputs.iter().enumerate() {
-                ui.selectable_value(&mut self.sel_ch, i, n);
-            }
-        });
+        let means = self.measured_means();
         let name = &p.outputs[self.sel_ch];
         let c = &p.config.channels[self.sel_ch];
         let g = grid();
@@ -1051,8 +1068,16 @@ impl App {
             .iter()
             .map(|e| e + c.gain_db)
             .collect();
-        let means = self.measured_means();
-        let mut curves = vec![Curve::new("correzione (EQ e livello)", SERIES[1], g, &eq).width(1.5)];
+        let mut dev = None;
+        let mut curves = vec![
+            Curve::new(
+                tr!("correzione (EQ e livello)", "correction (EQ and level)"),
+                SERIES[1],
+                g,
+                &eq,
+            )
+            .width(1.5),
+        ];
         let (before, after);
         if let Some((_, m)) = means.iter().find(|(n, _)| n == name) {
             let norm = |x: Vec<f64>| {
@@ -1062,85 +1087,111 @@ impl App {
             let m = smooth(m, 6.0);
             before = norm(m.clone());
             after = norm(m.iter().zip(&eq).map(|(x, e)| x + e).collect());
-            ui.label(format!(
-                "{name}, media dei punti misurati, 30 Hz–16 kHz: scarto dalla piatta {:.1} dB senza correzione, {:.1} dB \
-                 previsto con questa (1/6 di ottava, a meno del livello)",
-                rms_dev(&before, &vec![0.0; g.len()], (30.0, 16000.0)),
-                rms_dev(&after, &vec![0.0; g.len()], (30.0, 16000.0)),
+            let flat = vec![0.0; g.len()];
+            dev = Some((
+                rms_dev(&before, &flat, (30.0, 16000.0)),
+                rms_dev(&after, &flat, (30.0, 16000.0)),
             ));
             curves.insert(
                 0,
                 Curve::new(
-                    "senza correzione (media dei punti)",
-                    Color32::from_gray(150),
+                    tr!(
+                        "senza correzione (media dei punti)",
+                        "without correction (average of points)"
+                    ),
+                    stile::curva_grezza(ui),
                     g,
                     &before,
                 )
                 .width(1.0),
             );
-            curves.insert(1, Curve::new("prevista", SERIES[2], g, &after).width(2.0));
+            curves.insert(
+                1,
+                Curve::new(tr!("prevista", "predicted"), SERIES[2], g, &after).width(2.0),
+            );
         }
-        freq_plot(ui, "importata", 320.0, &curves, Some((-25.0, 20.0)));
-        egui::CollapsingHeader::new(format!("Filtri di {name} ({})", c.filters.len()))
-            .id_salt("filtri_importata")
-            .show(ui, |ui| {
-                egui::Grid::new("filtri_imp").striped(true).show(ui, |ui| {
-                    ui.strong("tipo");
-                    ui.strong("Hz");
-                    ui.strong("Q");
-                    ui.strong("dB");
-                    ui.end_row();
-                    for f in &c.filters {
-                        ui.label(f.kind.roomcurve_name());
-                        ui.label(format!("{:.1}", f.f));
-                        ui.label(format!("{:.2}", f.q));
-                        ui.label(format!("{:+.1}", f.g));
-                        ui.end_row();
-                    }
-                });
-            });
+        let rows: Vec<[String; 4]> = c
+            .filters
+            .iter()
+            .map(|f| {
+                [
+                    f.kind.roomcurve_name().to_string(),
+                    format!("{:.1}", f.f),
+                    format!("{:.2}", f.q),
+                    format!("{:+.1}", f.g),
+                ]
+            })
+            .collect();
+        let title = t!("Filtri di {name}", "Filters of {name}");
+        ui.horizontal(|ui| {
+            channel_picker(ui, &mut self.sel_ch, &p.outputs);
+            if let Some((a, b)) = dev {
+                ui.label(stile::tenue(t!(
+                    "scarto dalla piatta {a:.1} → {b:.1} dB",
+                    "deviation from flat {a:.1} → {b:.1} dB"
+                )))
+                .aiuto(tr!(
+                    "Senza correzione → previsto con questa\nMedia dei punti misurati, 30 Hz–16 kHz, 1/6 di ottava, \
+                     a meno del livello.",
+                    "Without correction → predicted with this one\nAverage of the measured points, 30 Hz–16 kHz, 1/6 \
+                     octave, level aside."
+                ));
+            }
+        });
+        ui.add_space(2.0);
+        let h = (ui.available_height() - 90.0).max(300.0);
+        freq_plot(ui, "importata", h, &curves, Some((-25.0, 20.0)));
+        ui.add_space(4.0);
+        filters_section(ui, "filtri_importata", &title, &rows);
     }
 
     /// Verifica con il microfono della variante mostrata: misura attraverso ACT al punto 1 e
     /// confronto con la previsione.
     pub(super) fn verif_section(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new(RichText::new("Verifica con il microfono").strong())
+        let r = egui::CollapsingHeader::new(tr!("Verifica con il microfono", "Check with the microphone"))
             .id_salt("verifica_mic")
             .default_open(self.verif.is_some())
             .show(ui, |ui| self.verif_body(ui));
+        stile::segui(&r);
     }
 
     pub(super) fn verif_body(&mut self, ui: &mut egui::Ui) {
         let playing = self.playing_variant().is_some_and(|id| id == self.m.current);
-        ui.label(
-            RichText::new(
-                "Con questa variante in ascolto (doppio clic, led verde, bypass spento) rimetti il microfono al punto 1 e \
-                 misura attraverso ACT: il grafico confronta la misura con quella prevista.",
-            )
-            .small(),
-        );
         ui.horizontal(|ui| {
             let can = self.listening() && playing && !self.busy();
-            if ui
-                .add_enabled(can, egui::Button::new("Misura di verifica (punto 1)"))
-                .on_disabled_hover_text("prima metti in ascolto questa variante (doppio clic), senza bypass")
-                .clicked()
+            let regole = MEASURE_HELP.s();
+            let help = t!(
+                "Misura attraverso la correzione, al punto 1\nRimetti il microfono al punto 1: il grafico confronta \
+                 la misura con quella prevista. {regole}",
+                "Measure through the correction, at point 1\nPut the microphone back at point 1: the graph compares \
+                 the measurement with the prediction. {regole}"
+            );
+            let off = tr!(
+                "Misura di verifica al punto 1\nPrima metti in ascolto questa variante (doppio clic, spia verde), \
+                 senza bypass.",
+                "Check measurement at point 1\nFirst play this variant (double click, green light), without bypass."
+            );
+            if stile::suona(
+                ui,
+                can,
+                tr!("Misura di verifica", "Check measurement"),
+                stile::Peso::Normale,
+                &help,
+                off,
+            )
+            .clicked()
             {
                 self.start_verif_measure();
             }
             if let Some((j, _)) = &mut self.meas {
-                ui.spinner();
-                ui.label(format!("{} ({:.0} s)", j.label, j.started.elapsed().as_secs_f64()));
-                if ui.button("Ferma").clicked() {
-                    j.stop();
-                }
+                running_job(ui, j);
             }
         });
         let imported = self.m.cur().imported.is_some();
         let has_out = imported || (self.outcome.is_some() && self.outcome_for == self.m.current);
         let (Some(v), true) = (&self.verif, has_out) else {
             if self.verif.is_some() {
-                ui.label("Calcolo dei grafici in corso…");
+                ui.label(tr!("Calcolo dei grafici in corso…", "Calculating the graphs…"));
             }
             log_view(ui, "log_verifica", &self.meas_log, 100.0);
             return;
@@ -1173,16 +1224,10 @@ impl App {
                 })
                 .collect()
         };
-        let names: Vec<&str> = chans.iter().map(|c| c.0.as_str()).collect();
+        let names: Vec<String> = chans.iter().map(|c| c.0.clone()).collect();
         self.sel_ch = self.sel_ch.min(names.len().saturating_sub(1));
-        ui.horizontal(|ui| {
-            ui.label(format!("Verifica di «{}»:", self.m.cur().name));
-            for (i, n) in names.iter().enumerate() {
-                ui.selectable_value(&mut self.sel_ch, i, *n);
-            }
-        });
         let (_, eq, target) = &chans[self.sel_ch];
-        let name = names[self.sel_ch];
+        let name = &names[self.sel_ch];
         let (Some((_, before)), Some((_, after))) = (
             p1.channels.iter().find(|(c, _)| c == name),
             v.channels.iter().find(|(c, _)| c == name),
@@ -1198,22 +1243,444 @@ impl App {
         let meas = norm(smooth(&after.mag, 6.0));
         let tg = norm(target.clone());
         let range = (30.0, 16000.0);
-        ui.label(format!(
-            "{name}, punto 1, 30 Hz–16 kHz: scarto dalla curva senza correzione {:.1} dB, previsto {:.1} dB, misurato {:.1} dB; \
-             misurata − prevista {:.1} dB",
-            rms_dev(&b, &tg, range),
-            rms_dev(&pred, &tg, range),
-            rms_dev(&meas, &tg, range),
-            rms_dev(&meas, &pred, range),
-        ));
+        ui.horizontal_wrapped(|ui| {
+            channel_picker(ui, &mut self.sel_ch, &names);
+            ui.label(stile::tenue(t!(
+                "scarto {:.1} dB · previsto {:.1} dB · misurato {:.1} dB · misurata − prevista {:.1} dB",
+                "deviation {:.1} dB · predicted {:.1} dB · measured {:.1} dB · measured − predicted {:.1} dB",
+                rms_dev(&b, &tg, range),
+                rms_dev(&pred, &tg, range),
+                rms_dev(&meas, &tg, range),
+                rms_dev(&meas, &pred, range),
+            )))
+            .aiuto(tr!(
+                "Scarto dalla curva obiettivo\nSenza correzione, previsto con la correzione, misurato. Punto 1, 30 \
+                 Hz–16 kHz.",
+                "Deviation from the target curve\nWithout correction, predicted with correction, measured. Point 1, \
+                 30 Hz–16 kHz."
+            ));
+        });
         let curves = vec![
-            Curve::new("prima (punto 1)", Color32::from_gray(150), g, &b).width(1.0),
-            Curve::new("prevista", SERIES[2], g, &pred).dashed().width(2.0),
-            Curve::new("misurata con la correzione", SERIES[0], g, &meas).width(2.0),
-            Curve::new("obiettivo", Color32::from_gray(200), g, &tg)
+            Curve::new(
+                tr!("prima (punto 1)", "before (point 1)"),
+                stile::curva_grezza(ui),
+                g,
+                &b,
+            )
+            .width(1.0),
+            Curve::new(tr!("prevista", "predicted"), SERIES[2], g, &pred)
+                .dashed()
+                .width(2.0),
+            Curve::new(
+                tr!("misurata con la correzione", "measured with correction"),
+                SERIES[0],
+                g,
+                &meas,
+            )
+            .width(2.0),
+            Curve::new(tr!("obiettivo", "target"), stile::curva_obiettivo(ui), g, &tg)
                 .dashed()
                 .width(1.0),
         ];
         freq_plot(ui, "verifica", 320.0, &curves, Some((-25.0, 20.0)));
     }
+}
+
+/// Larghezza di «Calcola» con il calcolo in corso accanto.
+const CALC_W: f32 = 176.0;
+
+/// «Calcola» (vero se premuto); `running`: calcolo in corso, vero se è la verifica.
+fn calc_button(ui: &mut egui::Ui, busy: bool, help: &str, running: Option<bool>) -> bool {
+    let mut go = false;
+    stile::campo(ui, CALC_W, "", "", |ui| {
+        let b = stile::principale(tr!("Calcola", "Calculate"), ui);
+        go = ui.add_enabled(!busy, b).aiuto(help).clicked();
+        if let Some(verifying) = running {
+            ui.spinner();
+            ui.label(stile::tenue(if verifying {
+                tr!("verifica…", "checking…")
+            } else {
+                tr!("calcolo…", "calculating…")
+            }));
+        }
+    });
+    go
+}
+
+/// Scelte del calcolo: un comando per scelta, con l'etichetta sopra. L'ultima va a capo insieme a
+/// `calc` («Calcola»), che così non resta mai da solo su una riga.
+fn choices(ui: &mut egui::Ui, o: &mut VarOpts, has_pts: bool, has_noise: bool, calc: impl FnOnce(&mut egui::Ui)) {
+    stile::campo(
+        ui,
+        134.0,
+        tr!("Misure", "Measurements"),
+        tr!(
+            "Quali misure usare per il calcolo",
+            "Which measurements to use for the calculation"
+        ),
+        |ui| {
+            stile::segmenti(
+                ui,
+                &mut o.source,
+                &[
+                    (
+                        "punti".to_string(),
+                        "sweep",
+                        tr!("Sweep nei punti", "Sweep at points"),
+                        (!has_pts).then_some(tr!(
+                            "Nessun punto misurato con lo sweep (scheda Misura)",
+                            "No point measured with the sweep (Measure tab)"
+                        )),
+                    ),
+                    (
+                        "rumore".to_string(),
+                        tr!("rumore", "noise"),
+                        NOISE_HELP.s(),
+                        (!has_noise).then_some(tr!(
+                            "Nessuna misura col rumore in movimento (scheda Misura)",
+                            "No moving-mic noise measurement (Measure tab)"
+                        )),
+                    ),
+                ],
+            );
+        },
+    );
+    stile::campo(
+        ui,
+        268.0,
+        tr!("Curva obiettivo", "Target curve"),
+        DIRECT_HELP.s(),
+        |ui| {
+            egui::ComboBox::from_id_salt("curva")
+                .selected_text(act_session::curve_name(&o.target))
+                .width(268.0)
+                .truncate()
+                .show_ui(ui, |ui| {
+                    for p in PRESETS {
+                        ui.selectable_value(&mut o.target, p.id.to_string(), p.name.s());
+                        if let Some(d) = act_session::DIRECT_CURVES.iter().find(|d| d.2 == p.id) {
+                            ui.selectable_value(&mut o.target, d.0.to_string(), d.1.s())
+                                .aiuto(DIRECT_HELP.s());
+                        }
+                    }
+                })
+                .response
+                .aiuto(DIRECT_HELP.s());
+        },
+    );
+    let method = EQ_METHODS.iter().find(|m| m.0 == o.eq);
+    let help = method.map_or(tr!("Metodo di calcolo dell'EQ", "How the EQ is calculated"), |m| {
+        m.2.s()
+    });
+    stile::campo(ui, 140.0, "EQ", help, |ui| {
+        egui::ComboBox::from_id_salt("eq")
+            .selected_text(method.map_or(o.eq.as_str(), |m| m.1.s()))
+            .width(140.0)
+            .show_ui(ui, |ui| {
+                for (id, name, help) in EQ_METHODS {
+                    ui.selectable_value(&mut o.eq, id.to_string(), name.s()).aiuto(help.s());
+                }
+            })
+            .response
+            .aiuto(help);
+    });
+    if o.eq == "drizza" {
+        stile::campo(ui, 60.0, tr!("Quantità", "Amount"), DRIZZA_AMOUNT_HELP.s(), |ui| {
+            ui.add(
+                egui::DragValue::new(&mut o.amount)
+                    .range(0.0..=150.0)
+                    .suffix(" %")
+                    .speed(1.0),
+            )
+            .aiuto(DRIZZA_AMOUNT_HELP.s());
+        });
+        let items = [
+            (
+                "separati",
+                tr!("un profilo per cassa", "one profile per speaker"),
+                tr!(
+                    "«Dual Mono» di Drizza: ogni cassa corretta verso la sua media",
+                    "Drizza's «Dual Mono»: each speaker corrected towards its own average"
+                ),
+            ),
+            (
+                "tutti",
+                tr!("un profilo per tutte", "one profile for all"),
+                tr!(
+                    "«Stereo Linked» di Drizza: stessa correzione, dalle casse misurate insieme",
+                    "Drizza's «Stereo Linked»: same correction, from the speakers measured together"
+                ),
+            ),
+        ];
+        stile::gruppo(ui, 172.0 + CALC_W, |ui| {
+            stile::campo(ui, 172.0, tr!("L e R", "L and R"), LINK_HELP.s(), |ui| {
+                link_combo(ui, &mut o.link, &items, 172.0)
+            });
+            calc(ui);
+        });
+        return;
+    }
+    stile::campo(
+        ui,
+        100.0,
+        tr!("Intensità", "Strength"),
+        tr!("Quanto la correzione è decisa", "How firm the correction is"),
+        |ui| {
+            egui::ComboBox::from_id_salt("int")
+                .selected_text(intensity_name(&o.intensity))
+                .width(100.0)
+                .show_ui(ui, |ui| {
+                    for (id, name) in INTENSITIES {
+                        ui.selectable_value(&mut o.intensity, id.into(), name.s());
+                    }
+                });
+        },
+    );
+    stile::campo(ui, 46.0, tr!("Bande", "Bands"), BANDS_HELP.s(), |ui| {
+        ui.add(egui::DragValue::new(&mut o.bands).range(1..=40).speed(0.1))
+            .aiuto(BANDS_HELP.s());
+    });
+    let items = [
+        (
+            "separati",
+            tr!("separati", "separate"),
+            tr!("Ogni cassa ha le sue campane", "Each speaker has its own bells"),
+        ),
+        (
+            "sopra",
+            tr!("uguali sopra", "linked above"),
+            tr!(
+                "Campane comuni sopra questa frequenza, separate sotto (dove conta la stanza)",
+                "Shared bells above this frequency, separate below (where the room matters)"
+            ),
+        ),
+        (
+            "tutti",
+            tr!("tutti uguali", "all linked"),
+            tr!(
+                "Le stesse campane per tutte le casse",
+                "The same bells for all speakers"
+            ),
+        ),
+    ];
+    let above = o.link == "sopra";
+    stile::campo(
+        ui,
+        if above { 194.0 } else { 118.0 },
+        tr!("L e R", "L and R"),
+        LINK_HELP.s(),
+        |ui| {
+            link_combo(ui, &mut o.link, &items, 118.0);
+            if above {
+                ui.add(
+                    egui::DragValue::new(&mut o.link_above)
+                        .range(100.0..=2000.0)
+                        .suffix(" Hz")
+                        .speed(10.0),
+                );
+            }
+        },
+    );
+    let w = |v: &Option<f64>| if v.is_some() { 122.0 } else { 74.0 };
+    let zone_w = w(&o.range_lo) + w(&o.range_hi);
+    stile::gruppo(ui, zone_w + CALC_W, |ui| {
+        stile::campo(ui, zone_w, tr!("Zona", "Range"), ZONE_HELP.s(), |ui| {
+            zone_end(
+                ui,
+                tr!("da", "from"),
+                &mut o.range_lo,
+                DEFAULT_RANGE.0,
+                15.0..=500.0,
+                1.0,
+            );
+            ui.add_space(4.0);
+            zone_end(
+                ui,
+                tr!("a", "to"),
+                &mut o.range_hi,
+                DEFAULT_RANGE.1,
+                1000.0..=20000.0,
+                50.0,
+            );
+        });
+        calc(ui);
+    });
+}
+
+/// Un limite della zona: con la spunta a mano, senza lo trova il calcolo.
+fn zone_end(
+    ui: &mut egui::Ui,
+    name: &str,
+    v: &mut Option<f64>,
+    default: f64,
+    range: std::ops::RangeInclusive<f64>,
+    speed: f64,
+) {
+    let mut on = v.is_some();
+    if ui.checkbox(&mut on, name).aiuto(ZONE_HELP.s()).changed() {
+        *v = on.then_some(default);
+    }
+    match v {
+        Some(v) => {
+            ui.add(egui::DragValue::new(v).range(range).suffix(" Hz").speed(speed));
+        }
+        None => {
+            ui.label(RichText::new("auto").weak()).aiuto(ZONE_HELP.s());
+        }
+    }
+}
+
+/// Tendina del legame fra le casse.
+fn link_combo(ui: &mut egui::Ui, link: &mut String, items: &[(&str, &str, &str)], w: f32) {
+    let cur = items.iter().find(|i| i.0 == link).map_or(link.as_str(), |i| i.1);
+    egui::ComboBox::from_id_salt("lr")
+        .selected_text(cur)
+        .width(w)
+        .show_ui(ui, |ui| {
+            for (id, name, help) in items {
+                ui.selectable_value(link, id.to_string(), *name).aiuto(help);
+            }
+        })
+        .response
+        .aiuto(LINK_HELP.s());
+}
+
+/// Titolo della vista, anche su più righe, con i pulsanti a destra; `help` vuoto = senza popup.
+fn title_row(ui: &mut egui::Ui, title: &str, help: &str, buttons: impl FnOnce(&mut egui::Ui)) {
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Min), |ui| {
+        buttons(ui);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+            // la prima riga all'altezza dei pulsanti
+            let m = egui::Margin {
+                top: 3,
+                ..Default::default()
+            };
+            egui::Frame::new().inner_margin(m).show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    let room = if help.is_empty() { 0.0 } else { 24.0 };
+                    let w = ui.available_width() - room;
+                    let font = egui::FontId::proportional(16.0);
+                    let g = ui
+                        .painter()
+                        .layout(title.to_string(), font, ui.visuals().strong_text_color(), w);
+                    let r = ui.label(g);
+                    if !help.is_empty() {
+                        r.aiuto(help);
+                        stile::info(ui, help);
+                    }
+                });
+            });
+        });
+    });
+}
+
+/// Filtri in una sezione richiusa, su più colonne: tipo (se c'è), Hz, Q, dB.
+fn filters_section(ui: &mut egui::Ui, id: &str, title: &str, rows: &[[String; 4]]) {
+    const PER_COLUMN: usize = 8;
+    let r = egui::CollapsingHeader::new(format!("{title} ({})", rows.len()))
+        .id_salt(id)
+        .show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt((id, "scorre")).show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 34.0;
+                    for (k, chunk) in rows.chunks(PER_COLUMN).enumerate() {
+                        let kind = rows.iter().any(|r| !r[0].is_empty());
+                        egui::Grid::new((id, k))
+                            .spacing([16.0, 2.0])
+                            .min_row_height(18.0)
+                            .show(ui, |ui| {
+                                for h in [tr!("Tipo", "Type"), "Hz", "Q", "dB"].iter().skip(usize::from(!kind)) {
+                                    ui.label(stile::tenue(*h));
+                                }
+                                ui.end_row();
+                                for r in chunk {
+                                    for t in r.iter().skip(usize::from(!kind)) {
+                                        ui.label(t);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                });
+            });
+        });
+    stile::segui(&r);
+}
+
+/// Riga di una variante: spia, nome (anche su più righe), riassunto, cestino. Restituisce la
+/// risposta della riga e se si è premuto il cestino.
+fn variant_row(ui: &mut egui::Ui, on: bool, sel: bool, led: Led, name: &str, info: &str) -> (egui::Response, bool) {
+    const LEFT: f32 = 26.0;
+    const RIGHT: f32 = 32.0;
+    let w = ui.available_width();
+    let color = if sel {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
+    let text_w = w - LEFT - RIGHT;
+    let galley = ui
+        .painter()
+        .layout(name.to_string(), egui::FontId::proportional(13.5), color, text_w);
+    let sub = (!info.is_empty()).then(|| {
+        let c = ui.visuals().weak_text_color();
+        ui.painter()
+            .layout(info.to_string(), egui::FontId::proportional(12.0), c, text_w)
+    });
+    let sub_h = sub.as_ref().map_or(0.0, |s| s.size().y + 1.0);
+    let h = galley.size().y + sub_h + 12.0;
+    let mut trash = false;
+    let r = ui
+        .add_enabled_ui(on, |ui| {
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+            let v = ui.visuals();
+            let fill = if sel {
+                v.selection.bg_fill
+            } else if r.hovered() || r.has_focus() {
+                v.widgets.inactive.bg_fill
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            ui.painter().rect_filled(rect, 6.0, fill);
+            stile::disegna_led(ui, rect.left_top() + egui::vec2(13.0, 15.0), led);
+            let at = rect.left_top() + egui::vec2(LEFT, 6.0);
+            let name_h = galley.size().y;
+            ui.painter().galley(at, galley, color);
+            if let Some(s) = sub {
+                ui.painter().galley(at + egui::vec2(0.0, name_h + 1.0), s, color);
+            }
+            // il cestino sta sopra la riga: il suo clic non la sceglie
+            let c = egui::Rect::from_center_size(
+                egui::pos2(rect.right() - RIGHT / 2.0, rect.center().y),
+                egui::vec2(26.0, 26.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(c));
+            trash = stile::icona(
+                &mut child,
+                on,
+                "🗑",
+                tr!(
+                    "Elimina la variante\nChiede conferma",
+                    "Delete the variant\nAsks for confirmation"
+                ),
+            )
+            .clicked();
+            r
+        })
+        .inner;
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, on, sel, name));
+    let state = match led {
+        Led::Acceso => tr!("In ascolto. ", "Playing. "),
+        Led::Pronto => tr!(
+            "Scelta per l'ascolto, ora non suona. ",
+            "Selected for playback, silent now. "
+        ),
+        Led::Niente => "",
+    };
+    let r = r.aiuto(&t!(
+        "{name}\n{state}Clic: la mostra. Doppio clic: la mette in ascolto. Tasto destro: rinomina.",
+        "{name}\n{state}Click: shows it. Double click: plays it. Right click: renames it."
+    ));
+    (r, trash)
 }

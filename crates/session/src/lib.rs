@@ -12,9 +12,11 @@ pub mod project;
 
 use act_core::compute::{Calibration, Curve, EqMethod, GroupSettings, Position, Settings, Warning, compute};
 use act_core::layout::{Ch, Group, Layout};
+use act_core::lingua::Testo;
 use act_core::peq::Intensity;
 use act_core::target::{PRESETS, Target};
 use act_core::{ExportInfo, PointFile, export_all, grid, peq_response, smooth};
+use act_core::{t, tr};
 use act_dsp::{GraphConfig, Profile, graph_config, headroom_db};
 use std::path::Path;
 
@@ -51,7 +53,11 @@ pub fn assign_channels(names: &[String]) -> Result<Vec<Ch>, String> {
         _ => Vec::new(),
     };
     if order.is_empty() || names.iter().any(|n| ch_of(n).is_some()) {
-        return Err(format!("canali non gestiti: {}", names.join(", ")));
+        return Err(t!(
+            "canali non gestiti: {}",
+            "channels not supported: {}",
+            names.join(", ")
+        ));
     }
     Ok(order)
 }
@@ -92,7 +98,11 @@ pub fn load_points(dir: &Path) -> Result<Points, String> {
         list.push((k, load_point(dir, k)?));
     }
     if list.is_empty() {
-        return Err(format!("{}: nessun punto (p1/punto.json, …)", dir.display()));
+        return Err(t!(
+            "{}: nessun punto (p1/punto.json, …)",
+            "{}: no points (p1/punto.json, …)",
+            dir.display()
+        ));
     }
     let mut notes = Vec::new();
     same_volume(&mut list, &mut notes);
@@ -104,7 +114,10 @@ pub fn load_points(dir: &Path) -> Result<Points, String> {
 fn same_volume(v: &mut [(usize, PointFile)], notes: &mut Vec<String>) {
     for (k, p) in v.iter() {
         if p.mute == Some(true) {
-            notes.push(format!("punto {k} misurato con l'uscita muta"));
+            notes.push(t!(
+                "punto {k} misurato con l'uscita muta",
+                "point {k} measured with the output muted"
+            ));
         }
     }
     let Some((k0, reference)) = v
@@ -116,16 +129,18 @@ fn same_volume(v: &mut [(usize, PointFile)], notes: &mut Vec<String>) {
     };
     for (k, p) in v.iter_mut() {
         if p.volume_db.is_empty() {
-            notes.push(format!(
-                "punto {k} senza volume d'uscita registrato: non si può controllare"
+            notes.push(t!(
+                "punto {k} senza volume d'uscita registrato: non si può controllare",
+                "point {k} without a recorded output volume: it cannot be checked"
             ));
             continue;
         }
         let done = p.compensate_volume(&reference);
         if !done.is_empty() {
             let d: Vec<String> = done.iter().map(|(c, d)| format!("{c} {d:+.1} dB")).collect();
-            notes.push(format!(
+            notes.push(t!(
                 "punto {k}: volume d'uscita diverso dal punto {k0}, compensato ({})",
+                "point {k}: output volume different from point {k0}, compensated ({})",
                 d.join(", ")
             ));
         }
@@ -142,21 +157,28 @@ pub fn layout_for(chs: &[Ch]) -> Result<Layout, String> {
         (_, true, _) => Layout::Surround71,
     };
     if !has(Ch::L) || !has(Ch::R) {
-        return Err("servono almeno FL e FR".into());
+        return Err(tr!("servono almeno FL e FR", "at least FL and FR are needed").into());
     }
     Ok(l)
 }
 
 /// Curve in più rispetto a [`PRESETS`]: (id, nome, curva di base). Sono le curve di base riferite
 /// al suono diretto sopra la transizione ([`Settings::direct`]).
-pub const DIRECT_CURVES: [(&str, &str, &str); 1] = [("flat-direct", "Piatta sul suono diretto", "flat")];
+pub const DIRECT_CURVES: [(&str, Testo, &str); 1] = [(
+    "flat-direct",
+    Testo("Piatta sul suono diretto", "Flat on the direct sound"),
+    "flat",
+)];
 
 /// Nome mostrato di una curva (id di [`PRESETS`], di [`DIRECT_CURVES`] o "auto").
 pub fn curve_name(id: &str) -> String {
     if let Some(d) = DIRECT_CURVES.iter().find(|d| d.0 == id) {
-        return d.1.into();
+        return d.1.s().into();
     }
-    PRESETS.iter().find(|p| p.id == id).map_or(id.into(), |p| p.name.into())
+    PRESETS
+        .iter()
+        .find(|p| p.id == id)
+        .map_or(id.into(), |p| p.name.s().into())
 }
 
 /// Zona di correzione di partenza (Hz).
@@ -205,7 +227,11 @@ impl Options {
             && !PRESETS.iter().any(|p| p.id == self.target)
             && !DIRECT_CURVES.iter().any(|d| d.0 == self.target)
         {
-            return Err(format!("curva obiettivo sconosciuta: {}", self.target));
+            return Err(t!(
+                "curva obiettivo sconosciuta: {}",
+                "unknown target curve: {}",
+                self.target
+            ));
         }
         Ok(())
     }
@@ -213,28 +239,33 @@ impl Options {
     /// Descrizione breve (per la nota del profilo).
     pub fn describe(&self) -> String {
         if self.eq == EqMethod::Drizza {
-            return format!(
+            return t!(
                 "curva {}, EQ Drizza (16 bande), quantità {:.0} %, {}",
+                "curve {}, Drizza EQ (16 bands), amount {:.0} %, {}",
                 self.target,
                 self.drizza_amount,
                 if self.link_lr {
-                    "un profilo per tutte le casse"
+                    tr!("un profilo per tutte le casse", "one profile for all speakers")
                 } else {
-                    "un profilo per cassa"
+                    tr!("un profilo per cassa", "one profile per speaker")
                 }
             );
         }
-        let mut s = format!(
+        let mut s = t!(
             "curva {}, intensità {:?}, EQ {:?}, al massimo {} campane",
-            self.target, self.intensity, self.eq, self.max_filters
+            "curve {}, intensity {:?}, EQ {:?}, at most {} bells",
+            self.target,
+            self.intensity,
+            self.eq,
+            self.max_filters
         );
         if self.range != (None, None) {
-            s += &format!(", zona {:?}", self.range);
+            s += &t!(", zona {:?}", ", range {:?}", self.range);
         }
         if self.link_lr {
-            s += ", L e R uguali";
+            s += tr!(", L e R uguali", ", L and R linked");
         } else if let Some(x) = self.link_above {
-            s += &format!(", L e R uguali sopra {x} Hz");
+            s += &t!(", L e R uguali sopra {x} Hz", ", L and R linked above {x} Hz");
         }
         s
     }
@@ -273,11 +304,16 @@ pub fn calibrate(pts: &Points, o: &Options) -> Result<Outcome, String> {
     let first = &list[0].1;
     let fs = first.fs;
     if list.iter().any(|(_, p)| p.fs != fs) {
-        return Err("i punti hanno frequenze di campionamento diverse".into());
+        return Err(tr!(
+            "i punti hanno frequenze di campionamento diverse",
+            "the points have different sample rates"
+        )
+        .into());
     }
     if list[0].0 != 1 {
-        notes.push(format!(
+        notes.push(t!(
             "manca il punto 1 (posto d'ascolto): pesa il doppio il punto {}",
+            "point 1 (listening position) is missing: point {} counts double",
             list[0].0
         ));
     }
@@ -288,7 +324,11 @@ pub fn calibrate(pts: &Points, o: &Options) -> Result<Outcome, String> {
     let mut positions: Vec<Option<Position>> = vec![None; max_k];
     for (k, p) in list {
         if p.glitches > 0 {
-            notes.push(format!("punto {k} con {} cicli persi durante la misura", p.glitches));
+            notes.push(t!(
+                "punto {k} con {} cicli persi durante la misura",
+                "point {k} with {} cycles lost during the measurement",
+                p.glitches
+            ));
         }
         let mut pos = Position::default();
         for (name, m) in &p.channels {
@@ -296,7 +336,10 @@ pub fn calibrate(pts: &Points, o: &Options) -> Result<Outcome, String> {
                 if m.arrival.is_some() {
                     pos.set(c, m.clone());
                 } else {
-                    notes.push(format!("punto {k}, {name} senza segnale: escluso"));
+                    notes.push(t!(
+                        "punto {k}, {name} senza segnale: escluso",
+                        "point {k}, {name} without signal: excluded"
+                    ));
                 }
             }
         }
@@ -334,7 +377,7 @@ pub fn calibrate(pts: &Points, o: &Options) -> Result<Outcome, String> {
         max_filters: o.max_filters,
         ..Default::default()
     };
-    let cal = compute(&positions, &settings).ok_or("niente da calcolare")?;
+    let cal = compute(&positions, &settings).ok_or(tr!("niente da calcolare", "nothing to calculate"))?;
     for w in &cal.warnings {
         notes.push(warning_text(w));
     }
@@ -354,13 +397,24 @@ pub fn calibrate(pts: &Points, o: &Options) -> Result<Outcome, String> {
 
 pub fn warning_text(w: &Warning) -> String {
     match w {
-        Warning::HighsLow { ch, db } => format!("{}: alti più bassi delle altre casse di {db} dB", pos_of(*ch)),
-        Warning::HighsHigh { ch, db } => format!("{}: alti più alti delle altre casse di {db} dB", pos_of(*ch)),
-        Warning::NoDirect(_) => {
-            "curva sul suono diretto: mancano le risposte all'impulso, usata la curva in stanza".into()
-        }
-        Warning::Polarity(p) => format!(
+        Warning::HighsLow { ch, db } => t!(
+            "{}: alti più bassi delle altre casse di {db} dB",
+            "{}: highs {db} dB lower than the other speakers",
+            pos_of(*ch)
+        ),
+        Warning::HighsHigh { ch, db } => t!(
+            "{}: alti più alti delle altre casse di {db} dB",
+            "{}: highs {db} dB higher than the other speakers",
+            pos_of(*ch)
+        ),
+        Warning::NoDirect(_) => tr!(
+            "curva sul suono diretto: mancano le risposte all'impulso, usata la curva in stanza",
+            "curve on the direct sound: impulse responses are missing, the in-room curve is used"
+        )
+        .into(),
+        Warning::Polarity(p) => t!(
             "{}: polarità opposta alle altre casse in {} punti su {}",
+            "{}: opposite polarity to the other speakers in {} points out of {}",
             Ch::from_index(p.ch).map_or("?", pos_of),
             p.opposite,
             p.n
@@ -496,7 +550,7 @@ pub fn profile(out: &Outcome, name: &str, note: &str) -> Profile {
 /// per tutti i canali: serve al confronto "con / senza".
 pub fn bypass_profile(p: &Profile, gain_db: f64) -> Profile {
     let mut q = p.clone();
-    q.name = format!("{} (senza correzione)", p.name);
+    q.name = t!("{} (senza correzione)", "{} (no correction)", p.name);
     for c in q.config.channels.iter_mut() {
         c.filters.clear();
         c.fir = None;
@@ -510,7 +564,7 @@ pub fn bypass_profile(p: &Profile, gain_db: f64) -> Profile {
 /// Scrive i file di esportazione (Equalizer APO, REW, CamillaDSP, …) in `dir`.
 pub fn write_export(out: &Outcome, dir: &Path, target: &str) -> Result<usize, String> {
     let info = ExportInfo {
-        date: format!("ora Unix {}", out.time),
+        date: t!("ora Unix {}", "Unix time {}", out.time),
         target: target.into(),
         xover: None,
     };

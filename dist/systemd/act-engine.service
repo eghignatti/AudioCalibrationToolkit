@@ -6,7 +6,7 @@
 # Messaggi: journalctl --user -u act-engine -f
 
 [Unit]
-Description=ACT – Audio Calibration Toolkit (correzione audio in tempo reale)
+Description=ACT – Audio Calibration Toolkit (real-time audio correction)
 Wants=pipewire.service wireplumber.service
 After=pipewire.service wireplumber.service
 # se PipeWire riparte, riparte anche ACT (i collegamenti a PipeWire si perdono)

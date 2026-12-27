@@ -11,12 +11,15 @@
 
 use crate::args::Args;
 use crate::measure::{report, sweep_method, write_point};
+use act_core::lingua::Testo;
 use act_core::measure::{Method, Plan, PointFile, analyze_t0};
+use act_core::t;
 use act_session::files::{load_cal, load_point_file};
 use act_session::point_numbers;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "act-engine analyze --points CARTELLA --save CARTELLA2 [--metodo act|roomcurve] [--cal FILE]
+const USAGE: Testo = Testo(
+    "act-engine analyze --points CARTELLA --save CARTELLA2 [--metodo act|roomcurve] [--cal FILE]
                    [--t0-from CARTELLA3]
 
 Rianalizza le registrazioni di una misura già fatta (CARTELLA/pK/rec.wav + punto.json, oppure
@@ -24,7 +27,17 @@ CARTELLA/rec.wav) e scrive i punti in CARTELLA2, con la stessa struttura.
   --metodo  act (predefinito) o roomcurve
   --cal     file di calibrazione del microfono (non è salvato nella misura)
   --t0-from la finestra di ogni punto parte al più tardi dove parte quella dello stesso punto in
-            CARTELLA3 (per il giro del solo sub: si usa l'inizio delle casse)";
+            CARTELLA3 (per il giro del solo sub: si usa l'inizio delle casse)",
+    "act-engine analyze --points FOLDER --save FOLDER2 [--method act|roomcurve] [--cal FILE]
+                   [--t0-from FOLDER3]
+
+Analyzes the recordings of an existing measurement again (FOLDER/pK/rec.wav + punto.json, or
+FOLDER/rec.wav) and writes the points to FOLDER2, with the same structure.
+  --method  act (default) or roomcurve
+  --cal     microphone calibration file (it is not saved in the measurement)
+  --t0-from the window of each point starts no later than that of the same point in
+            FOLDER3 (for the sub-only pass: the start of the speakers is used)",
+);
 
 struct Opts {
     points: String,
@@ -41,19 +54,19 @@ fn parse(v: Vec<String>) -> Result<Opts, String> {
         match k.as_str() {
             "--points" => points = Some(it.val()?),
             "--save" => save = Some(it.val()?),
-            "--metodo" => method = sweep_method(&mut it)?,
+            "--method" | "--metodo" => method = sweep_method(&mut it)?,
             "--cal" => cal = Some(it.val()?),
             "--t0-from" => t0_from = Some(it.val()?),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
             }
-            _ => return it.unknown(USAGE),
+            _ => return it.unknown(USAGE.s()),
         }
     }
     Ok(Opts {
-        points: points.ok_or(format!("manca --points\n\n{USAGE}"))?,
-        save: save.ok_or(format!("manca --save\n\n{USAGE}"))?,
+        points: points.ok_or(t!("manca --points\n\n{USAGE}", "missing --points\n\n{USAGE}"))?,
+        save: save.ok_or(t!("manca --save\n\n{USAGE}", "missing --save\n\n{USAGE}"))?,
         method,
         cal,
         t0_from,
@@ -71,7 +84,11 @@ fn point_dirs(dir: &str) -> Result<Vec<(String, PathBuf)>, String> {
         v.push((String::new(), dir.into()));
     }
     if v.is_empty() {
-        return Err(format!("{}: nessun punto (punto.json)", dir.display()));
+        return Err(t!(
+            "{}: nessun punto (punto.json)",
+            "{}: no points (punto.json)",
+            dir.display()
+        ));
     }
     Ok(v)
 }
@@ -81,7 +98,11 @@ fn read_wav(path: &Path) -> Result<Vec<f32>, String> {
     let mut r = hound::WavReader::open(path).map_err(e)?;
     let spec = r.spec();
     if spec.channels != 1 || spec.sample_format != hound::SampleFormat::Float {
-        return Err(format!("{}: serve un WAV mono float 32", path.display()));
+        return Err(t!(
+            "{}: serve un WAV mono float 32",
+            "{}: a mono 32-bit float WAV is needed",
+            path.display()
+        ));
     }
     r.samples::<f32>().collect::<Result<Vec<_>, _>>().map_err(e)
 }
@@ -92,8 +113,9 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
     for (name, dir) in point_dirs(&a.points)? {
         let old = load_point_file(&dir.join("punto.json"))?;
         if old.method == Method::Noise {
-            return Err(format!(
+            return Err(t!(
                 "{}: misura col rumore, non con lo sweep: non si rianalizza",
+                "{}: measured with noise, not with a sweep: it cannot be analyzed again",
                 dir.display()
             ));
         }
@@ -101,16 +123,27 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
         let names: Vec<String> = old.channels.iter().map(|(n, _)| n.clone()).collect();
         let plan = Plan::new(old.fs, names.len());
         if rec.len() < plan.len() {
-            return Err(format!("{}: registrazione più corta del piano", dir.display()));
+            return Err(t!(
+                "{}: registrazione più corta del piano",
+                "{}: recording shorter than the plan",
+                dir.display()
+            ));
         }
         let gains = vec![old.level_db; names.len()];
-        eprintln!("— {} (metodo {})", dir.display(), a.method.name());
+        eprintln!(
+            "{}",
+            t!("— {} (metodo {})", "— {} (method {})", dir.display(), a.method.name())
+        );
         let t0_max = match &a.t0_from {
             Some(d) => {
                 let f = Path::new(d).join(&name).join("punto.json");
                 let p = load_point_file(&f)?;
                 if p.fs != old.fs || p.channels.len() != names.len() {
-                    return Err(format!("{}: misura con un piano diverso", f.display()));
+                    return Err(t!(
+                        "{}: misura con un piano diverso",
+                        "{}: measured with a different plan",
+                        f.display()
+                    ));
                 }
                 Some(p.t0)
             }
@@ -118,7 +151,14 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
         };
         let m = analyze_t0(&rec, &plan, &gains, cal.as_ref(), a.method, t0_max);
         if let Some(m0) = t0_max {
-            eprintln!("  inizio della finestra: {} (al più {m0})", m.t0);
+            eprintln!(
+                "{}",
+                t!(
+                    "  inizio della finestra: {} (al più {m0})",
+                    "  window start: {} (at most {m0})",
+                    m.t0
+                )
+            );
         }
         report(&names, &m, old.glitches);
         let pf = PointFile {
@@ -141,6 +181,6 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
             std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
         }
     }
-    eprintln!("scritto in {}", a.save);
+    eprintln!("{}", t!("scritto in {}", "written to {}", a.save));
     Ok(())
 }

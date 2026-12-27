@@ -12,6 +12,7 @@
 //! Variabili per le prove: `ACT_CONFIG` (cartella di configurazione), `ACT_WORK` (copie di
 //! lavoro), `ACT_RUN` (stato del servizio).
 
+use act_core::tr;
 use std::path::PathBuf;
 
 /// Nome delle cartelle: per esteso, perché `act` è anche un programma diffuso (esegue in locale
@@ -134,7 +135,7 @@ pub fn lock_service() -> Result<std::fs::File, String> {
         .open(&p)
         .map_err(|e| format!("{}: {e}", p.display()))?;
     if !try_lock(&f, libc::LOCK_EX) {
-        return Err("il servizio è già acceso".into());
+        return Err(tr!("il servizio è già acceso", "the service is already running").into());
     }
     Ok(f)
 }

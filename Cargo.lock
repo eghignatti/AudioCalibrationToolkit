@@ -161,6 +161,7 @@ dependencies = [
 name = "act-extdsp"
 version = "0.1.0"
 dependencies = [
+ "act-core",
  "libc",
  "serde_json",
 ]

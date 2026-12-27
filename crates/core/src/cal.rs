@@ -10,6 +10,7 @@
 //! REW / `.frd` / `.txt` con frequenza e correzione in dB separate da spazi, tabulazioni,
 //! virgole o punti e virgola; colonne in più (fase) ignorate; righe con testo ignorate.
 
+use crate::t;
 use std::fmt;
 
 /// Punti minimi perché un file sia preso per una calibrazione (come RoomCurve).
@@ -36,12 +37,10 @@ pub enum CalError {
 impl fmt::Display for CalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CalError::TooFewPoints(n) => {
-                write!(
-                    f,
-                    "file di calibrazione non riconosciuto: {n} punti validi (ne servono almeno {MIN_POINTS})"
-                )
-            }
+            CalError::TooFewPoints(n) => f.write_str(&t!(
+                "file di calibrazione non riconosciuto: {n} punti validi (ne servono almeno {MIN_POINTS})",
+                "calibration file not recognized: {n} valid points (at least {MIN_POINTS} are needed)"
+            )),
         }
     }
 }

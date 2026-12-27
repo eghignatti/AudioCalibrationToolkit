@@ -5,6 +5,8 @@
 //! ritorno, `CHK` = XOR di LEN e di tutti i byte del payload. Nessun raddoppio dei `10` dentro il
 //! payload (risposta al saluto `10 02 01 00 02 10 1f 10 03 0d`, letta sul DSP).
 
+use act_core::{t, tr};
+
 /// Fornitore e prodotto USB.
 pub const VID: u16 = 0x0168;
 pub const PID: u16 = 0x0821;
@@ -119,26 +121,32 @@ impl Write {
             if out < 4 {
                 Ok(0x04 + out)
             } else {
-                Err(format!("uscita {} inesistente", out as u16 + 1))
+                Err(t!("uscita {} inesistente", "output {} does not exist", out as u16 + 1))
             }
         };
         let lh = |v: u16| [v as u8, (v >> 8) as u8];
         Ok(match self {
             Write::Delay { out, samples } => {
                 if *samples > MAX_DELAY {
-                    return Err(format!("ritardo di {samples} campioni oltre il massimo {MAX_DELAY}"));
+                    return Err(t!(
+                        "ritardo di {samples} campioni oltre il massimo {MAX_DELAY}",
+                        "delay of {samples} samples above the maximum {MAX_DELAY}"
+                    ));
                 }
                 [vec![0x38, ch(*out)?], lh(*samples).to_vec()].concat()
             }
             Write::Gain { out, raw } => {
                 if *raw > 400 {
-                    return Err(format!("guadagno raw {raw} oltre 400"));
+                    return Err(t!("guadagno raw {raw} oltre 400", "raw gain {raw} above 400"));
                 }
                 [vec![0x34, ch(*out)?], lh(*raw).to_vec()].concat()
             }
             Write::LowPass { out, freq_raw, slope } | Write::HighPass { out, freq_raw, slope } => {
                 if *freq_raw > 300 || *slope > 10 {
-                    return Err(format!("filtro fuori scala (frequenza {freq_raw}, pendenza {slope})"));
+                    return Err(t!(
+                        "filtro fuori scala (frequenza {freq_raw}, pendenza {slope})",
+                        "filter out of range (frequency {freq_raw}, slope {slope})"
+                    ));
                 }
                 let op = if matches!(self, Write::LowPass { .. }) {
                     0x31
@@ -151,14 +159,18 @@ impl Write {
             Write::Mute { out, on } => vec![0x35, ch(*out)?, *on as u8],
             Write::PresetName(n) => {
                 if n.len() > 14 || !n.bytes().all(|b| (0x20..0x7f).contains(&b)) {
-                    return Err(format!("nome «{n}»: al massimo 14 caratteri ASCII"));
+                    return Err(t!(
+                        "nome «{n}»: al massimo 14 caratteri ASCII",
+                        "name «{n}»: at most 14 ASCII characters"
+                    ));
                 }
                 [vec![0x26], format!("{n:<14}").into_bytes()].concat()
             }
             Write::StorePreset(slot) => {
                 if !(1..=30).contains(slot) {
-                    return Err(format!(
-                        "preset {slot}: si salva solo in U01..U30 (mai sul preset di fabbrica)"
+                    return Err(t!(
+                        "preset {slot}: si salva solo in U01..U30 (mai sul preset di fabbrica)",
+                        "preset {slot}: saving only to U01..U30 (never to the factory preset)"
                     ));
                 }
                 vec![0x21, *slot]
@@ -177,16 +189,21 @@ pub fn decode(report: &[u8]) -> Result<Vec<u8>, String> {
     let i = report
         .windows(4)
         .position(|w| w == [0x10, 0x02, 0x01, 0x00])
-        .ok_or("risposta senza intestazione")?;
-    let n = *report.get(i + 4).ok_or("risposta troncata")? as usize;
-    let p = report.get(i + 5..i + 5 + n).ok_or("risposta troncata")?;
-    let tail = report.get(i + 5 + n..i + 8 + n).ok_or("risposta troncata")?;
+        .ok_or(tr!("risposta senza intestazione", "reply without header"))?;
+    let n = *report.get(i + 4).ok_or(tr!("risposta troncata", "truncated reply"))? as usize;
+    let p = report
+        .get(i + 5..i + 5 + n)
+        .ok_or(tr!("risposta troncata", "truncated reply"))?;
+    let tail = report
+        .get(i + 5 + n..i + 8 + n)
+        .ok_or(tr!("risposta troncata", "truncated reply"))?;
     if tail[..2] != [0x10, 0x03] {
-        return Err("fine trama mancante".into());
+        return Err(tr!("fine trama mancante", "end of frame missing").into());
     }
     if tail[2] != checksum(p) {
-        return Err(format!(
+        return Err(t!(
             "checksum sbagliato ({:02x} invece di {:02x})",
+            "wrong checksum ({:02x} instead of {:02x})",
             tail[2],
             checksum(p)
         ));

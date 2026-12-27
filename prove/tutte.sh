@@ -7,6 +7,7 @@
 # Alla fine c'è l'esito di ognuna (righe attese in attesi()); esce con 1 se una è diversa.
 # ACT_BIN = cartella dei programmi (target/release), MAX = prove insieme (6), LIM = secondi per prova (55).
 R=$(cd "$(dirname "$0")/.." && pwd); P=$R/prove; W=$R/target/prove
+export ACT_LANG=it # le righe attese sono in italiano
 export ACT_BIN=${ACT_BIN:-$R/target/release}
 [ -x "$ACT_BIN/act-engine" ] || { echo "manca $ACT_BIN/act-engine: cargo build --release"; exit 2; }
 for c in pipewire wireplumber pw-cat pw-cli pw-dump pw-link pw-metadata python3; do

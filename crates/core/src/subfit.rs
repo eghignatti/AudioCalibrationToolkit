@@ -27,6 +27,7 @@ use crate::fft::Complex64 as C;
 use crate::grid::grid;
 use crate::measure::PointFile;
 use crate::target::Target;
+use crate::{t, tr};
 use std::f64::consts::PI;
 
 // ------------------------------------------------------------------ filtri del DSP
@@ -211,7 +212,7 @@ impl SubCaps {
     /// DSP qualsiasi, valori continui (si regolano a mano).
     pub fn generic() -> SubCaps {
         SubCaps {
-            name: "DSP generico".into(),
+            name: tr!("DSP generico", "generic DSP").into(),
             filters: ALL_FILTERS.to_vec(),
             freqs: Vec::new(),
             freq_range: (20.0, 300.0),
@@ -227,7 +228,7 @@ impl SubCaps {
     /// ritardo.
     pub fn knobs() -> SubCaps {
         SubCaps {
-            name: "sub con manopole".into(),
+            name: tr!("sub con manopole", "sub with knobs").into(),
             filters: vec![(XoFamily::LinkwitzRiley, 4)],
             freqs: Vec::new(),
             freq_range: (40.0, 200.0),
@@ -316,7 +317,10 @@ pub fn input_from_points(
     measured: SubState,
     current: Option<SubState>,
 ) -> Result<SubFitInput, String> {
-    let first = mains.first().ok_or("nessun punto con le sole casse")?;
+    let first = mains.first().ok_or(tr!(
+        "nessun punto con le sole casse",
+        "no points with the speakers only"
+    ))?;
     let channels: Vec<String> = first.1.channels.iter().map(|(c, _)| c.clone()).collect();
     let mut points = Vec::new();
     for (k, a) in mains {
@@ -324,7 +328,10 @@ pub fn input_from_points(
             continue;
         };
         if a.fs != b.fs {
-            return Err(format!("punto {k}: frequenze di campionamento diverse"));
+            return Err(t!(
+                "punto {k}: frequenze di campionamento diverse",
+                "point {k}: different sample rates"
+            ));
         }
         let row: Vec<Option<Pair>> = channels
             .iter()
@@ -346,7 +353,11 @@ pub fn input_from_points(
         }
     }
     if points.is_empty() {
-        return Err("nessun punto misurato in tutti e due i giri".into());
+        return Err(tr!(
+            "nessun punto misurato in tutti e due i giri",
+            "no point measured in both passes"
+        )
+        .into());
     }
     Ok(SubFitInput {
         channels,
@@ -536,7 +547,11 @@ impl<'a> Prep<'a> {
             });
         }
         if tracks.is_empty() {
-            return Err("nessun canale misurato in tutti e due i giri".into());
+            return Err(tr!(
+                "nessun canale misurato in tutti e due i giri",
+                "no channel measured in both passes"
+            )
+            .into());
         }
         if nch >= 2 {
             let rows: Vec<(Vec<C>, Vec<C>)> = input
@@ -886,7 +901,11 @@ pub fn sub_fit(input: &SubFitInput, caps: &SubCaps, o: &SubFitOpts) -> Result<Su
     let meas = input.measured;
     let freqs = caps.freq_list(o.lpf_range);
     if freqs.is_empty() || caps.filters.is_empty() {
-        return Err("il DSP non ha tagli nella zona da provare".into());
+        return Err(tr!(
+            "il DSP non ha tagli nella zona da provare",
+            "the DSP has no crossover in the range to try"
+        )
+        .into());
     }
     let dmax = caps.delay_max_ms.min(o.delay_max_ms);
     // ritardi da provare; quelli negativi (sub anticipato: col solo DSP del sub non si può) servono
@@ -1041,7 +1060,7 @@ pub fn sub_fit(input: &SubFitInput, caps: &SubCaps, o: &SubFitOpts) -> Result<Su
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
     evals.sort_by(|a, b| a.score.total_cmp(&b.score));
-    let best = evals.first().cloned().ok_or("nessuna soluzione")?;
+    let best = evals.first().cloned().ok_or(tr!("nessuna soluzione", "no solution"))?;
     let zero = vec![C::new(0.0, 0.0); prep.e1 - prep.e0];
     let mains_only = prep.full_eval(None, prep.cost(&zero));
     let one = vec![C::new(1.0, 0.0); prep.e1 - prep.e0];

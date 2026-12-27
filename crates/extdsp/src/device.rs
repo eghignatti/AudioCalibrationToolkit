@@ -1,5 +1,6 @@
 //! Dialogo con il DSP: richiesta → risposta, lettura dello stato e dei livelli.
 
+use act_core::{t, tr};
 use std::fmt;
 use std::io;
 use std::time::Duration;
@@ -31,27 +32,43 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Error::NotFound => write!(f, "DSP non trovato (collegato via USB? acceso?)"),
-            Error::Busy => write!(
-                f,
-                "DSP già in uso da un altro programma (il programma del produttore in una VM?)"
-            ),
+            Error::NotFound => f.write_str(&t!(
+                "DSP non trovato (collegato via USB? acceso?)",
+                "DSP not found (connected by USB? switched on?)"
+            )),
+            Error::Busy => f.write_str(&t!(
+                "DSP già in uso da un altro programma (il programma del produttore in una VM?)",
+                "DSP in use by another program (the manufacturer's program in a VM?)"
+            )),
             // in Flatpak senza il permesso sui dispositivi il nodo c'è in /sys ma non in /dev
-            Error::Io(e) if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound) => write!(
-                f,
-                "nessun permesso sul DSP: serve la regola udev (vedi la guida, «DSP esterno»)"
-            ),
-            Error::Io(e) => write!(f, "errore di comunicazione col DSP: {e}"),
-            Error::NoReply(r) => write!(f, "il DSP non risponde ({r:?})"),
-            Error::NoAck(w) => write!(f, "il DSP non ha confermato la scrittura ({w:?})"),
-            Error::Refused(m) => write!(f, "scrittura rifiutata da ACT: {m}"),
-            Error::Mismatch(m) => write!(f, "il DSP non ha preso il valore: {m}"),
-            Error::Locked => write!(
-                f,
-                "il DSP è bloccato con un PIN: sbloccalo dal programma del produttore"
-            ),
-            Error::Unknown(m) => write!(f, "DSP non riconosciuto: {m}"),
-            Error::Bad(m) => write!(f, "risposta del DSP non valida: {m}"),
+            Error::Io(e) if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound) => f
+                .write_str(&t!(
+                    "nessun permesso sul DSP: serve la regola udev (vedi la guida, «DSP esterno»)",
+                    "no permission on the DSP: the udev rule is needed (see the guide, «External DSP»)"
+                )),
+            Error::Io(e) => f.write_str(&t!(
+                "errore di comunicazione col DSP: {e}",
+                "communication error with the DSP: {e}"
+            )),
+            Error::NoReply(r) => f.write_str(&t!("il DSP non risponde ({r:?})", "the DSP does not reply ({r:?})")),
+            Error::NoAck(w) => f.write_str(&t!(
+                "il DSP non ha confermato la scrittura ({w:?})",
+                "the DSP did not confirm the write ({w:?})"
+            )),
+            Error::Refused(m) => f.write_str(&t!("scrittura rifiutata da ACT: {m}", "write refused by ACT: {m}")),
+            Error::Mismatch(m) => f.write_str(&t!(
+                "il DSP non ha preso il valore: {m}",
+                "the DSP did not take the value: {m}"
+            )),
+            Error::Locked => f.write_str(&t!(
+                "il DSP è bloccato con un PIN: sbloccalo dal programma del produttore",
+                "the DSP is locked with a PIN: unlock it from the manufacturer's program"
+            )),
+            Error::Unknown(m) => f.write_str(&t!("DSP non riconosciuto: {m}", "DSP not recognized: {m}")),
+            Error::Bad(m) => f.write_str(&t!(
+                "risposta del DSP non valida: {m}",
+                "invalid reply from the DSP: {m}"
+            )),
         }
     }
 }
@@ -86,7 +103,7 @@ impl State {
     /// Nome del preset attivo.
     pub fn active_name(&self) -> String {
         match self.active_preset {
-            0 => "F00 (fabbrica)".into(),
+            0 => tr!("F00 (fabbrica)", "F00 (factory)").into(),
             n => format!(
                 "U{n:02} {}",
                 self.preset_names.get(n as usize - 1).map(String::as_str).unwrap_or("?")
@@ -115,7 +132,9 @@ impl State {
     }
 
     pub fn from_json(v: &serde_json::Value) -> Result<State, String> {
-        let hex = v["immagine"].as_str().ok_or("immagine mancante")?;
+        let hex = v["immagine"]
+            .as_str()
+            .ok_or(tr!("immagine mancante", "image missing"))?;
         let image = (0..hex.len() / 2)
             .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string()))
             .collect::<Result<Vec<u8>, _>>()?;
@@ -144,7 +163,7 @@ pub struct Levels {
 impl Levels {
     pub fn parse(p: &[u8]) -> Result<Levels, String> {
         if p.len() < 26 || p[0] != 0x40 {
-            return Err("livelli troncati".into());
+            return Err(tr!("livelli troncati", "levels truncated").into());
         }
         // terne [medio, alto, basso]; ff ff ff = 0 (come il programma del produttore)
         let ch = |k: usize| {
@@ -200,8 +219,9 @@ impl<L: Link> Device<L> {
         let fw = self.ask(Read::Firmware)?;
         let firmware = String::from_utf8_lossy(&fw[1..]).trim().to_string();
         if !firmware.starts_with("4x4MINI") {
-            return Err(Error::Unknown(format!(
-                "«{firmware}» (ACT conosce il t.racks DSP 4x4 Mini e Mini Pro)"
+            return Err(Error::Unknown(t!(
+                "«{firmware}» (ACT conosce il t.racks DSP 4x4 Mini e Mini Pro)",
+                "«{firmware}» (ACT knows the t.racks DSP 4x4 Mini and Mini Pro)"
             )));
         }
         let info = self.ask(Read::Info)?;
@@ -211,7 +231,7 @@ impl<L: Link> Device<L> {
         let active_preset = *self
             .ask(Read::ActivePreset)?
             .get(1)
-            .ok_or(Error::Bad("preset attivo".into()))?;
+            .ok_or(Error::Bad(tr!("preset attivo", "active preset").into()))?;
         let mut preset_names = Vec::new();
         for i in 0..30 {
             let p = self.ask(Read::PresetName(i))?;
@@ -249,7 +269,10 @@ impl<L: Link> Device<L> {
                             Write::PresetName(n) if p.len() == 16 && p[0] == 0x01 => {
                                 let echo = String::from_utf8_lossy(&p[2..]).trim_end().to_string();
                                 if echo != n.trim_end() {
-                                    return Err(Error::Mismatch(format!("nome «{echo}» invece di «{n}»")));
+                                    return Err(Error::Mismatch(t!(
+                                        "nome «{echo}» invece di «{n}»",
+                                        "name «{echo}» instead of «{n}»"
+                                    )));
                                 }
                                 return Ok(());
                             }
@@ -272,13 +295,15 @@ impl<L: Link> Device<L> {
     /// riceve segnale, un guadagno più alto di quello attuale senza `allow_louder`.
     pub fn set_output(&mut self, out: usize, want: &OutSettings, allow_louder: bool) -> Result<Config, Error> {
         let (cfg, _) = self.config()?;
-        let o = cfg
-            .outputs
-            .get(out)
-            .ok_or(Error::Bad(format!("uscita {} inesistente", out + 1)))?;
+        let o = cfg.outputs.get(out).ok_or(Error::Bad(t!(
+            "uscita {} inesistente",
+            "output {} does not exist",
+            out + 1
+        )))?;
         if let Some(m) = o.linked_to {
-            return Err(Error::Refused(format!(
+            return Err(Error::Refused(t!(
                 "l'uscita {} segue la {}: si regola la {}",
+                "output {} follows {}: set {}",
                 out + 1,
                 m + 1,
                 m + 1
@@ -286,8 +311,9 @@ impl<L: Link> Device<L> {
         }
         let cur = o.settings();
         if o.sources != 0 && want.gain_raw > cur.gain_raw && !allow_louder {
-            return Err(Error::Refused(format!(
+            return Err(Error::Refused(t!(
                 "l'uscita {} suona: il guadagno salirebbe da {:+.1} a {:+.1} dB (serve la conferma)",
+                "output {} is playing: the gain would rise from {:+.1} to {:+.1} dB (confirmation needed)",
                 out + 1,
                 proto::gain_db(cur.gain_raw),
                 proto::gain_db(want.gain_raw)
@@ -342,8 +368,9 @@ impl<L: Link> Device<L> {
         for k in std::iter::once(out).chain(o2.followers(out)) {
             let got = after.outputs[k].settings();
             if !same(&got, want) {
-                return Err(Error::Mismatch(format!(
+                return Err(Error::Mismatch(t!(
                     "uscita {}: chiesto {want:?}, il DSP ha {got:?}",
+                    "output {}: asked for {want:?}, the DSP has {got:?}",
                     k + 1
                 )));
             }
@@ -357,12 +384,18 @@ impl<L: Link> Device<L> {
     /// `name` e il preset attivo diventa `slot`.
     pub fn store_preset(&mut self, slot: u8, name: &str, overwrite: bool) -> Result<(), Error> {
         if !(1..=30).contains(&slot) {
-            return Err(Error::Refused(format!("preset {slot}: solo U01..U30")));
+            return Err(Error::Refused(t!(
+                "preset {slot}: solo U01..U30",
+                "preset {slot}: only U01..U30"
+            )));
         }
         let old = self.ask(Read::PresetName(slot - 1))?;
         let old = String::from_utf8_lossy(&old[2..]).trim_end().to_string();
         if old != "Default Preset" && !overwrite {
-            return Err(Error::Refused(format!("U{slot:02} contiene già «{old}»")));
+            return Err(Error::Refused(t!(
+                "U{slot:02} contiene già «{old}»",
+                "U{slot:02} already contains «{old}»"
+            )));
         }
         self.write(&Write::PresetName(name.into()))?;
         self.write(&Write::StorePreset(slot))?;
@@ -370,8 +403,9 @@ impl<L: Link> Device<L> {
         let got = self.ask(Read::PresetName(slot - 1))?;
         let got = String::from_utf8_lossy(&got[2..]).trim_end().to_string();
         if got != name.trim_end() {
-            return Err(Error::Mismatch(format!(
-                "U{slot:02} si chiama «{got}» invece di «{name}»"
+            return Err(Error::Mismatch(t!(
+                "U{slot:02} si chiama «{got}» invece di «{name}»",
+                "U{slot:02} is called «{got}» instead of «{name}»"
             )));
         }
         Ok(())
@@ -383,7 +417,11 @@ impl<L: Link> Device<L> {
         for pg in 0..9 {
             let p = self.ask(Read::ConfigPage(pg))?;
             if p.len() < 52 {
-                return Err(Error::Bad(format!("pagina {pg} di {} byte", p.len())));
+                return Err(Error::Bad(t!(
+                    "pagina {pg} di {} byte",
+                    "page {pg} of {} bytes",
+                    p.len()
+                )));
             }
             image.extend_from_slice(&p[2..52]);
         }

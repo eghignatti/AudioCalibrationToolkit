@@ -10,8 +10,8 @@
     <name>eghignatti</name>
   </developer>
   <description>
-    <p>ACT measures your speakers with a microphone, computes a correction (parametric EQ, levels, delays, polarity) and applies it to everything you play, with its own real-time processing. The interface is in Italian.</p>
-    <p xml:lang="it">ACT misura le casse con un microfono, calcola la correzione (equalizzazione parametrica, livelli, ritardi, polarità) e la applica a tutto quello che ascolti, con un'elaborazione in tempo reale sua.</p>
+    <p>ACT measures your speakers with a microphone, computes a correction (parametric EQ, levels, delays, polarity) and applies it to everything you play, with its own real-time processing. The interface is in English and Italian.</p>
+    <p xml:lang="it">ACT misura le casse con un microfono, calcola la correzione (equalizzazione parametrica, livelli, ritardi, polarità) e la applica a tutto quello che ascolti, con un'elaborazione in tempo reale sua. L'interfaccia è in italiano e in inglese.</p>
     <ul>
       <li>Sweep measurements at several listening positions, or brown noise with a moving microphone</li>
       <li xml:lang="it">Misure con sweep in più punti d'ascolto, o rumore marrone col microfono in movimento</li>

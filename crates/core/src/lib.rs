@@ -20,6 +20,7 @@ pub mod grid;
 pub mod import;
 pub mod ir;
 pub mod layout;
+pub mod lingua;
 pub mod measure;
 pub mod noise;
 pub mod peq;

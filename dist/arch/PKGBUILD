@@ -4,7 +4,7 @@
 pkgname=audio-calibration-toolkit
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Misura e corregge casse e cuffie su PipeWire, con elaborazione in tempo reale"
+pkgdesc="Measures and corrects speakers and headphones on PipeWire, with real-time processing"
 arch=(x86_64)
 url="https://github.com/eghignatti/AudioCalibrationToolkit"
 license=(GPL-3.0-or-later MIT)
@@ -44,5 +44,5 @@ package() {
   sed 's#@BINDIR@#/usr/bin#' dist/systemd/act-engine.service > "$pkgdir/usr/lib/systemd/user/act-engine.service"
   chmod 644 "$pkgdir/usr/lib/systemd/user/act-engine.service"
   install -Dm644 dist/udev/70-act-dsp-tracks.rules "$pkgdir/usr/lib/udev/rules.d/70-act-dsp-tracks.rules"
-  install -Dm644 docs/uso.md "$pkgdir/usr/share/doc/$pkgname/uso.md"
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" docs/us*.md
 }

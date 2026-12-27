@@ -1,11 +1,14 @@
 //! DSP esterno (per ora the t.racks DSP 4x4 Mini / Mini Pro via USB): `act-engine dsp`.
 
 use crate::args::Args;
+use act_core::lingua::Testo;
+use act_core::{t, tr};
 use act_extdsp::proto::{LEVEL_CLIP, MAX_DELAY, freq_raw, gain_raw, level_db};
 use act_extdsp::{Slope, Xover};
 use std::time::{Duration, Instant};
 
-const HELP: &str = "act-engine dsp [--json FILE] [--levels SECONDI]
+const HELP: Testo = Testo(
+    "act-engine dsp [--json FILE] [--levels SECONDI]
                [--out N [--delay-ms MS | --delay-samples N] [--gain DB] [--lpf HZ:PENDENZA|off]
                         [--hpf HZ:PENDENZA|off] [--polarity normale|invertita] [--allow-louder]
                         [--mute on|off]]
@@ -19,7 +22,23 @@ const HELP: &str = "act-engine dsp [--json FILE] [--levels SECONDI]
   --backup salva la configurazione attiva nel preset utente SLOT (1–30) col NOME (al massimo 14
   caratteri); un preset già usato solo con --overwrite. Il preset di fabbrica non si tocca mai.
   --restore rimette ritardo, guadagno, filtri e polarità di tutte le uscite come nello stato salvato
-  con --json (PEQ, matrice e nomi non si toccano), poi confronta tutta la configurazione.";
+  con --json (PEQ, matrice e nomi non si toccano), poi confronta tutta la configurazione.",
+    "act-engine dsp [--json FILE] [--levels SECONDS]
+               [--out N [--delay-ms MS | --delay-samples N] [--gain DB] [--lpf HZ:SLOPE|off]
+                        [--hpf HZ:SLOPE|off] [--polarity normal|inverted] [--allow-louder]
+                        [--mute on|off]]
+               [--backup SLOT NAME [--overwrite]] [--restore FILE]
+  Reads the active configuration of the external DSP (the t.racks DSP 4x4 Mini / Mini Pro, USB).
+  --json saves the state that was read (before any write); --levels shows the levels.
+  --out N with the options that follow changes output N (1–4; for two linked outputs set the first
+  one, the DSP updates the other), then reads it back and checks. Slopes: BW-6 BL-6 BW-12 BL-12 LR-12
+  BW-18 BL-18 BW-24 BL-24 LR-24. A higher gain on an output that is playing needs --allow-louder.
+  --mute on|off mutes or restores the output and the linked ones (the DSP cannot report it).
+  --backup saves the active configuration to user preset SLOT (1–30) with NAME (at most 14
+  characters); a preset already in use only with --overwrite. The factory preset is never touched.
+  --restore puts back delay, gain, filters and polarity of all outputs as in the state saved with
+  --json (PEQ, matrix and names are not touched), then compares the whole configuration.",
+);
 
 #[derive(Default)]
 struct Changes {
@@ -34,22 +53,31 @@ fn filter(s: &str) -> Result<Option<(f64, Slope)>, String> {
     if s == "off" {
         return Ok(None);
     }
-    let (hz, sl) = s
-        .split_once(':')
-        .ok_or("filtro: HZ:PENDENZA (es. 80:LR-24) oppure off")?;
-    let hz: f64 = hz.parse().map_err(|_| format!("frequenza «{hz}»"))?;
+    let (hz, sl) = s.split_once(':').ok_or(tr!(
+        "filtro: HZ:PENDENZA (es. 80:LR-24) oppure off",
+        "filter: HZ:SLOPE (e.g. 80:LR-24) or off"
+    ))?;
+    let hz: f64 = hz.parse().map_err(|_| t!("frequenza «{hz}»", "frequency «{hz}»"))?;
     if !(19.7..=20160.0).contains(&hz) {
-        return Err(format!("frequenza {hz} Hz fuori da 19,7–20160"));
+        return Err(t!(
+            "frequenza {hz} Hz fuori da 19,7–20160",
+            "frequency {hz} Hz outside 19.7–20160"
+        ));
     }
     let sl = Slope::from_short(sl)
         .filter(|s| *s != Slope::Bypass)
-        .ok_or(format!("pendenza «{sl}»"))?;
+        .ok_or(t!("pendenza «{sl}»", "slope «{sl}»"))?;
     Ok(Some((hz, sl)))
 }
 
 /// `no` → falso, `yes` → vero.
 fn choice(no: &'static str, yes: &'static str) -> impl Fn(&str) -> Option<bool> {
     move |s| (s == yes).then_some(true).or((s == no).then_some(false))
+}
+
+/// Polarità, nelle due lingue: vero = invertita.
+fn polarity(s: &str) -> Option<bool> {
+    choice("normale", "invertita")(s).or(choice("normal", "inverted")(s))
 }
 
 pub fn main(args: Vec<String>) -> Result<(), String> {
@@ -73,9 +101,9 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
             "--gain" => ch.gain = Some(it.num_in(-60.0..=12.0)?),
             "--lpf" => ch.lpf = Some(filter(&it.val()?)?),
             "--hpf" => ch.hpf = Some(filter(&it.val()?)?),
-            "--polarity" => ch.invert = Some(it.one_of(choice("normale", "invertita"), "normale o invertita")?),
+            "--polarity" => ch.invert = Some(it.one_of(polarity, tr!("normale o invertita", "normal or inverted"))?),
             "--allow-louder" => allow_louder = true,
-            "--mute" => mute = Some(it.one_of(choice("off", "on"), "on o off")?),
+            "--mute" => mute = Some(it.one_of(choice("off", "on"), tr!("on o off", "on or off"))?),
             "--backup" => backup = Some((it.num_in(1..=30)?, it.val()?)),
             "--overwrite" => overwrite = true,
             "--restore" => restore = Some(it.val()?),
@@ -83,12 +111,12 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
                 println!("{HELP}");
                 return Ok(());
             }
-            _ => return it.unknown(HELP),
+            _ => return it.unknown(HELP.s()),
         }
     }
     let any = ch.delay.is_some() || ch.gain.is_some() || ch.lpf.is_some() || ch.hpf.is_some() || ch.invert.is_some();
     if (any || mute.is_some()) && out.is_none() {
-        return Err("le regolazioni vogliono --out N".into());
+        return Err(tr!("le regolazioni vogliono --out N", "settings need --out N").into());
     }
     let mut d = act_extdsp::open().map_err(|e| e.to_string())?;
     let st = d.state().map_err(|e| e.to_string())?;
@@ -96,7 +124,7 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
     if let Some(f) = json {
         let txt = serde_json::to_string_pretty(&st.to_json()).map_err(|e| e.to_string())?;
         std::fs::write(&f, txt + "\n").map_err(|e| format!("{f}: {e}"))?;
-        println!("stato salvato in {f}");
+        println!("{}", t!("stato salvato in {f}", "state saved to {f}"));
     }
     if let (Some(k), true) = (out, any) {
         let o = &st.config.outputs[k];
@@ -129,18 +157,29 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
         let after = d.set_output(k, &w, allow_louder).map_err(|e| e.to_string())?;
         let a = &after.outputs[k];
         println!(
-            "uscita {} scritta e riletta: ritardo {} campioni, guadagno {:+.1} dB, passa-alto {} {:.1} Hz, passa-basso {} {:.1} Hz, polarità {}",
-            k + 1,
-            a.delay_samples,
-            a.gain_db(),
-            a.hpf.slope.short(),
-            a.hpf.hz(),
-            a.lpf.slope.short(),
-            a.lpf.hz(),
-            if a.invert { "invertita" } else { "normale" }
+            "{}",
+            t!(
+                "uscita {} scritta e riletta: ritardo {} campioni, guadagno {:+.1} dB, passa-alto {} {:.1} Hz, passa-basso {} {:.1} Hz, polarità {}",
+                "output {} written and read back: delay {} samples, gain {:+.1} dB, high-pass {} {:.1} Hz, low-pass {} {:.1} Hz, polarity {}",
+                k + 1,
+                a.delay_samples,
+                a.gain_db(),
+                a.hpf.slope.short(),
+                a.hpf.hz(),
+                a.lpf.slope.short(),
+                a.lpf.hz(),
+                if a.invert { "invertita" } else { "normale" }
+            )
         );
         for f in a.followers(k) {
-            println!("  uguale sull'uscita collegata {}", f + 1);
+            println!(
+                "{}",
+                t!(
+                    "  uguale sull'uscita collegata {}",
+                    "  same on the linked output {}",
+                    f + 1
+                )
+            );
         }
     }
     if let (Some(k), Some(on)) = (out, mute) {
@@ -150,7 +189,19 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
         for o in outs {
             d.write(&act_extdsp::Write::Mute { out: o as u8, on })
                 .map_err(|e| e.to_string())?;
-            println!("uscita {} {}", o + 1, if on { "muta" } else { "attiva" });
+            println!(
+                "{}",
+                t!(
+                    "uscita {} {}",
+                    "output {} {}",
+                    o + 1,
+                    if on {
+                        tr!("muta", "muted")
+                    } else {
+                        tr!("attiva", "active")
+                    }
+                )
+            );
         }
     }
     if let Some(f) = restore {
@@ -172,17 +223,33 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
             .map(|(i, (a, b))| format!("{i}: {b:02x}→{a:02x}"))
             .collect();
         if diff.is_empty() {
-            println!("uscite ripristinate da {f}: configurazione identica byte per byte");
+            println!(
+                "{}",
+                t!(
+                    "uscite ripristinate da {f}: configurazione identica byte per byte",
+                    "outputs restored from {f}: configuration identical byte for byte"
+                )
+            );
         } else {
             println!(
-                "uscite ripristinate da {f}; byte diversi dallo stato salvato: {}",
-                diff.join(", ")
+                "{}",
+                t!(
+                    "uscite ripristinate da {f}; byte diversi dallo stato salvato: {}",
+                    "outputs restored from {f}; bytes different from the saved state: {}",
+                    diff.join(", ")
+                )
             );
         }
     }
     if let Some((slot, name)) = backup {
         d.store_preset(slot, &name, overwrite).map_err(|e| e.to_string())?;
-        println!("configurazione attiva salvata in U{slot:02} «{name}» (ora è il preset attivo)");
+        println!(
+            "{}",
+            t!(
+                "configurazione attiva salvata in U{slot:02} «{name}» (ora è il preset attivo)",
+                "active configuration saved to U{slot:02} «{name}» (now it is the active preset)"
+            )
+        );
     }
     let t0 = Instant::now();
     while t0.elapsed().as_secs_f64() < levels {
@@ -196,7 +263,15 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
         };
         let ins: Vec<String> = l.inputs.iter().map(|&v| f(v)).collect();
         let outs: Vec<String> = l.outputs.iter().map(|&v| f(v)).collect();
-        println!("ingressi A–D {} | uscite 1–4 {}", ins.join(" "), outs.join(" "));
+        println!(
+            "{}",
+            t!(
+                "ingressi A–D {} | uscite 1–4 {}",
+                "inputs A–D {} | outputs 1–4 {}",
+                ins.join(" "),
+                outs.join(" ")
+            )
+        );
         std::thread::sleep(Duration::from_millis(500));
     }
     Ok(())

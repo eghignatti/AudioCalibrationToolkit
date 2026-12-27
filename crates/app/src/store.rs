@@ -6,6 +6,8 @@
 //! verifica (`varianti/<id>/`). Le impostazioni dell'interfaccia (file recenti, ultime cartelle)
 //! stanno in `~/.config/audio-calibration-toolkit/impostazioni.json` ([`act_session::paths`]).
 
+use act_core::lingua::Lingua;
+use act_core::{t, tr};
 use act_session::files::{read_text, write_atomic};
 use act_session::project::{FORMAT, MANIFEST};
 use act_session::{DEFAULT_BANDS, DEFAULT_RANGE, VerifyRow, ch_of, paths, pos_of};
@@ -14,6 +16,41 @@ use std::path::{Path, PathBuf};
 
 /// Quanti file recenti si ricordano.
 const RECENT: usize = 10;
+
+/// Lingua scelta dall'utente (`lingua` nelle impostazioni: `auto`, `it`, `en`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum LangChoice {
+    /// Quella del sistema: italiano se è in italiano, altrimenti inglese.
+    #[default]
+    Auto,
+    Fixed(Lingua),
+}
+
+impl LangChoice {
+    fn code(self) -> &'static str {
+        match self {
+            LangChoice::Auto => "auto",
+            LangChoice::Fixed(l) => l.code(),
+        }
+    }
+
+    /// Assente o sconosciuta = automatica.
+    fn parse(s: Option<&str>) -> LangChoice {
+        match s {
+            Some("it") => LangChoice::Fixed(Lingua::It),
+            Some("en") => LangChoice::Fixed(Lingua::En),
+            _ => LangChoice::Auto,
+        }
+    }
+
+    /// Usa questa lingua da subito.
+    pub fn apply(self) {
+        act_core::lingua::set(match self {
+            LangChoice::Auto => Lingua::system(),
+            LangChoice::Fixed(l) => l,
+        });
+    }
+}
 
 /// Impostazioni dell'interfaccia (`impostazioni.json`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,6 +61,7 @@ pub struct AppSettings {
     pub project_dir: Option<PathBuf>,
     pub cal_dir: Option<PathBuf>,
     pub export_dir: Option<PathBuf>,
+    pub lang: LangChoice,
 }
 
 impl AppSettings {
@@ -43,6 +81,7 @@ impl AppSettings {
             project_dir: p("cartella_progetti"),
             cal_dir: p("cartella_calibrazione"),
             export_dir: p("cartella_esportazione"),
+            lang: LangChoice::parse(v["lingua"].as_str()),
         }
     }
 
@@ -53,6 +92,7 @@ impl AppSettings {
             "cartella_progetti": s(&self.project_dir),
             "cartella_calibrazione": s(&self.cal_dir),
             "cartella_esportazione": s(&self.export_dir),
+            "lingua": self.lang.code(),
         });
         let d = paths::config_dir();
         std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -305,10 +345,14 @@ impl Manifest {
         let t = read_text(&p)?;
         let v: Value = serde_json::from_str(&t).map_err(|e| format!("{}: {e}", p.display()))?;
         if v["formato"].as_str() != Some(FORMAT) {
-            return Err(format!("{}: formato sconosciuto", p.display()));
+            return Err(t!("{}: formato sconosciuto", "{}: unknown format", p.display()));
         }
         if v["versione"].as_u64().unwrap_or(0) > 1 {
-            return Err("progetto salvato da una versione più recente di ACT".into());
+            return Err(tr!(
+                "progetto salvato da una versione più recente di ACT",
+                "project saved by a newer version of ACT"
+            )
+            .into());
         }
         let system = System::from_json(&v["impianto"]);
         let mut variants: Vec<Variant> = v["varianti"]
@@ -429,6 +473,27 @@ mod tests {
         assert_eq!(s.recent[0], Path::new("/tmp/p3.actk"));
         s.save().unwrap();
         assert_eq!(AppSettings::load(), s);
+        // lingua: si rilegge; senza il campo, o con un valore sconosciuto, è automatica
+        for (lang, code) in [
+            (LangChoice::Fixed(Lingua::En), "en"),
+            (LangChoice::Fixed(Lingua::It), "it"),
+            (LangChoice::Auto, "auto"),
+        ] {
+            s.lang = lang;
+            s.save().unwrap();
+            assert_eq!(AppSettings::load(), s);
+            let v: Value = serde_json::from_str(&read_text(&paths::settings_file()).unwrap()).unwrap();
+            assert_eq!(v["lingua"], code);
+        }
+        for t in [
+            r#"{"recenti": ["/tmp/a.actk"]}"#,
+            r#"{"recenti": ["/tmp/a.actk"], "lingua": "xx"}"#,
+        ] {
+            std::fs::write(paths::settings_file(), t).unwrap();
+            let r = AppSettings::load();
+            assert_eq!(r.lang, LangChoice::Auto);
+            assert_eq!(r.recent, [PathBuf::from("/tmp/a.actk")]);
+        }
 
         let mut m = Manifest::default();
         m.system.out = "casse".into();

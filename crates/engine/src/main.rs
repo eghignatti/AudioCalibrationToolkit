@@ -20,6 +20,8 @@ mod serve;
 mod subfit;
 mod volume;
 
+use act_core::lingua::Testo;
+use act_core::{t, tr};
 use act_dsp::limiter::Limiter;
 use act_dsp::{Core, Graph, GraphConfig, LimiterConfig, headroom_db};
 use act_session::{files, names};
@@ -40,7 +42,8 @@ const PEQ_FS: f64 = 48000.0;
 /// frequenza nuova l'uscita tace).
 const TICK: Duration = Duration::from_millis(50);
 
-const USAGE: &str = "act-engine [--target NODO] [--channels FL,FR] [--profile FILE | --peq FILE] [--gain DB]
+const USAGE: Testo = Testo(
+    "act-engine [--target NODO] [--channels FL,FR] [--profile FILE | --peq FILE] [--gain DB]
            [--headroom auto|DB] [--no-limiter] [--ceiling DBTP]
 
 Crea l'uscita «ACT – NODO» davanti a NODO e ci fa passare la correzione; Ctrl+C chiude e toglie
@@ -63,7 +66,32 @@ Altri comandi (ognuno con --help):
   import-ee  equalizzatore di un preset di EasyEffects come profilo
   level      stesso volume percepito per più profili
   sub-fit    regolazioni di un sub con DSP proprio
-  dsp        DSP esterno del sub (USB)";
+  dsp        DSP esterno del sub (USB)",
+    "act-engine [--target NODE] [--channels FL,FR] [--profile FILE | --peq FILE] [--gain DB]
+           [--headroom auto|DB] [--no-limiter] [--ceiling DBTP]
+
+Creates the output «ACT – NODE» in front of NODE and runs the correction on it; Ctrl+C closes and
+removes everything. The correction file is read again when it changes (crossfade, no clicks).
+  --target     PipeWire output (default: the system one)
+  --channels   channels (default: those of the profile, otherwise those of the output)
+  --profile    ACT profile (act-engine calibrate)
+  --peq        Equalizer APO / REW filters, the same on every channel
+  --gain       extra gain (dB)
+  --headroom   headroom against clipping (dB; auto: from the filters)
+  --no-limiter no limiter
+  --ceiling    limiter threshold (dBTP, default -1)
+
+Other commands (each with --help):
+  serve      service: one engine for every output with an active profile
+  devices    audio outputs, inputs and streams
+  measure    measurement with a sweep or with noise
+  calibrate  correction from the measured points
+  analyze    analyzes existing measurements again
+  import-ee  equalizer of an EasyEffects preset as a profile
+  level      same perceived volume for several profiles
+  sub-fit    settings for a sub with its own DSP
+  dsp        external DSP of the sub (USB)",
+);
 
 struct Args {
     target: String,
@@ -101,7 +129,7 @@ fn parse_args(v: Vec<String>) -> Result<Args, String> {
                         s.parse().ok().map(Some)
                     }
                 };
-                a.headroom = it.one_of(f, "auto o un numero (dB)")?;
+                a.headroom = it.one_of(f, tr!("auto o un numero (dB)", "auto or a number (dB)"))?;
             }
             "--no-limiter" => a.limiter = None,
             "--ceiling" => {
@@ -114,11 +142,15 @@ fn parse_args(v: Vec<String>) -> Result<Args, String> {
                 println!("{USAGE}");
                 std::process::exit(0);
             }
-            _ => return it.unknown(USAGE),
+            _ => return it.unknown(USAGE.s()),
         }
     }
     if a.peq.is_some() && a.profile.is_some() {
-        return Err("--peq e --profile insieme: scegline uno".into());
+        return Err(tr!(
+            "--peq e --profile insieme: scegline uno",
+            "--peq and --profile together: choose one"
+        )
+        .into());
     }
     Ok(a)
 }
@@ -134,8 +166,18 @@ fn resolve(mut a: Args, cl: &pw::Client) -> Result<Args, String> {
     if a.target.is_empty() || a.channels.is_empty() {
         let seen = devices::list(cl)?;
         if a.target.is_empty() {
-            a.target = seen.default_sink().ok_or("nessuna uscita trovata: indica --target")?;
-            eprintln!("uscita predefinita del sistema: {}", a.target);
+            a.target = seen.default_sink().ok_or(tr!(
+                "nessuna uscita trovata: indica --target",
+                "no output found: use --target"
+            ))?;
+            eprintln!(
+                "{}",
+                t!(
+                    "uscita predefinita del sistema: {}",
+                    "system default output: {}",
+                    a.target
+                )
+            );
         }
         if a.channels.is_empty() {
             a.channels = match &a.profile {
@@ -145,7 +187,11 @@ fn resolve(mut a: Args, cl: &pw::Client) -> Result<Args, String> {
         }
     }
     if a.channels.is_empty() || a.channels.len() > rt::MAX_PORTS {
-        return Err(format!("canali di {} non trovati: indica --channels", a.target));
+        return Err(t!(
+            "canali di {} non trovati: indica --channels",
+            "channels of {} not found: use --channels",
+            a.target
+        ));
     }
     Ok(a)
 }
@@ -165,8 +211,9 @@ fn load(a: &Args) -> Result<GraphConfig, String> {
     if let Some(p) = &a.profile {
         let mut prof = files::load_profile(Path::new(p))?;
         if prof.outputs != a.channels {
-            return Err(format!(
+            return Err(t!(
                 "{p}: profilo per le uscite {}, l'engine ha {}",
+                "{p}: profile for outputs {}, the engine has {}",
                 prof.outputs.join(","),
                 a.channels.join(",")
             ));
@@ -187,7 +234,14 @@ fn load(a: &Args) -> Result<GraphConfig, String> {
 fn describe(cfg: &GraphConfig) -> String {
     cfg.channels
         .iter()
-        .map(|c| format!("{} filtri {:+.1} dB", c.filters.len(), c.gain_db))
+        .map(|c| {
+            t!(
+                "{} filtri {:+.1} dB",
+                "{} filters {:+.1} dB",
+                c.filters.len(),
+                c.gain_db
+            )
+        })
         .collect::<Vec<_>>()
         .join(" | ")
 }
@@ -199,6 +253,7 @@ fn mtime(p: &Option<String>) -> Option<SystemTime> {
 }
 
 fn main() {
+    act_core::lingua::init();
     type Command = fn(Vec<String>) -> Result<(), String>;
     let sub: Option<Command> = match std::env::args().nth(1).as_deref() {
         Some("measure") => Some(measure::main),
@@ -246,14 +301,20 @@ fn run(args: Args) -> Result<(), String> {
     let graph = Graph::new(fs, ch.len(), MAX_BLOCK, args.limiter);
     let (rt, mut ctl) = rt::Rt::new(graph, ch.len());
     eprintln!(
-        "profilo: {}, margine −{headroom:.1} dB, latenza {:.2} ms, limitatore {}",
-        describe(&design),
-        first_latency as f64 / fs * 1000.0,
-        args.limiter
-            .map_or("spento".into(), |l| format!("{:.1} dBTP", l.ceiling_db)),
+        "{}",
+        t!(
+            "profilo: {}, margine −{headroom:.1} dB, latenza {:.2} ms, limitatore {}",
+            "profile: {}, headroom −{headroom:.1} dB, latency {:.2} ms, limiter {}",
+            describe(&design),
+            first_latency as f64 / fs * 1000.0,
+            args.limiter
+                .map_or(tr!("spento", "off").into(), |l| format!("{:.1} dBTP", l.ceiling_db)),
+        )
     );
     ctl.shared.set_volume_db(-headroom);
-    ctl.to_rt.push(Msg::Core(first)).map_err(|_| "coda piena")?;
+    ctl.to_rt
+        .push(Msg::Core(first))
+        .map_err(|_| tr!("coda piena", "queue full"))?;
 
     let (sink_name, filter_name) = (names::sink_of(&args.target), names::filter_of(&args.target));
     let description = format!("ACT – {}", args.target);
@@ -280,7 +341,7 @@ fn run(args: Args) -> Result<(), String> {
         let filter = filter.clone();
         move |lat: u32| {
             if let Err(e) = filter.set_process_latency(lat) {
-                eprintln!("latenza non dichiarata: {e}");
+                eprintln!("{}", t!("latenza non dichiarata: {e}", "latency not reported: {e}"));
             }
         }
     };
@@ -321,7 +382,10 @@ fn run(args: Args) -> Result<(), String> {
                     Ok(cfg) => {
                         design = cfg;
                         changed = true;
-                        eprintln!("profilo ricaricato: {}", describe(&design));
+                        eprintln!(
+                            "{}",
+                            t!("profilo ricaricato: {}", "profile reloaded: {}", describe(&design))
+                        );
                     }
                     Err(e) => eprintln!("{e}"),
                 }
@@ -343,7 +407,13 @@ fn run(args: Args) -> Result<(), String> {
                     fs = to;
                     declare(lat);
                     if new_rate {
-                        eprintln!("frequenza del grafo {to} Hz: filtri ridisegnati");
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "frequenza del grafo {to} Hz: filtri ridisegnati",
+                                "graph sample rate {to} Hz: filters redesigned"
+                            )
+                        );
                     }
                 } else {
                     // coda piena (non succede in pratica): si riprova al giro dopo
@@ -354,7 +424,7 @@ fn run(args: Args) -> Result<(), String> {
             if ticks % (1000 / TICK.as_millis() as u32) == 0 {
                 let r = shared.take_limiter_db();
                 if r < -0.1 {
-                    eprintln!("limitatore: {r:.1} dB");
+                    eprintln!("{}", t!("limitatore: {r:.1} dB", "limiter: {r:.1} dB"));
                 }
             }
         };
@@ -369,13 +439,19 @@ fn run(args: Args) -> Result<(), String> {
     };
     let _signals = cl.on_quit(quit);
 
-    eprintln!("sink \"{description}\" pronto; Ctrl+C per chiudere");
+    eprintln!(
+        "{}",
+        t!(
+            "sink \"{description}\" pronto; Ctrl+C per chiudere",
+            "sink \"{description}\" ready; Ctrl+C to close"
+        )
+    );
     let r = cl.run();
     // il filtro (anche la copia nel timer) va chiuso prima del core di PipeWire
     drop(timer);
     drop(declare);
     drop(filter);
     drop(_sink);
-    eprintln!("chiuso");
+    eprintln!("{}", t!("chiuso", "closed"));
     r
 }

@@ -58,7 +58,8 @@ In Flatpak il contesto PipeWire deve avere `media.category = Manager`, altriment
 
 `app/src/main.rs` ha lo stato (`App`); le schede sono in `progetto.rs`, `misura.rs`, `correzione.rs` (con
 `ascolto.rs`) ed `extdsp.rs`. `jobs.rs` gestisce i processi `act-engine`, `store.rs` progetto e impostazioni,
-`plot.rs` i grafici. I calcoli lunghi girano in thread a parte.
+`plot.rs` i grafici, `stile.rs` tema, colori e comandi comuni. Le spiegazioni vanno solo nei popup
+(`stile::Aiuto`); i colori si chiedono a `stile.rs`, così valgono nei due temi. I calcoli lunghi girano in thread a parte.
 
 ## File
 
@@ -82,7 +83,8 @@ atomico, perché l'engine rilegge il profilo appena cambia.
 | `ACT_DEBUG=1` | `act-engine` stampa porte e proprietà viste |
 | `ACT_DSP_DEBUG=1` | stampa le trame scambiate con il DSP esterno |
 | `ACT_SHOT=file.ppm` | la finestra fa quello che dicono le altre `ACT_SHOT_*`, salva una schermata e si chiude (`app/src/prove.rs`) |
-| `ACT_REF`, `ACT_DRIZZA_REF`, `ACT_PUNTI` | dati per le prove di confronto (vedi [CONTRIBUTING](../CONTRIBUTING.md)) |
+| `ACT_LANG` | `it` o `en`: lingua dei messaggi; senza, quella del sistema (`core/src/lingua.rs`) |
+| `ACT_REF`, `ACT_DRIZZA_REF`, `ACT_PUNTI` | dati per le prove di confronto (vedi [CONTRIBUTING](../CONTRIBUTING.it.md)) |
 
 ## DSP esterno
 

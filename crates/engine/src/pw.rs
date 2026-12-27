@@ -9,6 +9,7 @@
 //! `pw_filter` non è coperto da pipewire-rs 0.10: si usa `pipewire-sys` direttamente.
 
 use crate::rt::{MAX_CYCLE, MAX_PORTS};
+use act_core::{t, tr};
 use pipewire as pw;
 use pw::spa::sys as spa_sys;
 use pw::sys as pw_sys;
@@ -37,7 +38,7 @@ impl Client {
         let context = pw::context::ContextRc::new(&mainloop, Some(props)).map_err(|e| e.to_string())?;
         let core = context
             .connect_rc(None)
-            .map_err(|e| format!("PipeWire non raggiungibile: {e}"))?;
+            .map_err(|e| t!("PipeWire non raggiungibile: {e}", "cannot reach PipeWire: {e}"))?;
         let lost = Rc::new(Cell::new(false));
         let errors = core
             .add_listener_local()
@@ -48,7 +49,13 @@ impl Client {
                         lost.set(true);
                         ml.quit();
                     } else if std::env::var_os("ACT_DEBUG").is_some() {
-                        eprintln!("PipeWire: oggetto {id}: {msg} ({res})");
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "PipeWire: oggetto {id}: {msg} ({res})",
+                                "PipeWire: object {id}: {msg} ({res})"
+                            )
+                        );
                     }
                 }
             })
@@ -81,7 +88,7 @@ impl Client {
     pub fn run(&self) -> Result<(), String> {
         self.mainloop.run();
         if self.lost.get() {
-            Err("connessione a PipeWire persa".into())
+            Err(tr!("connessione a PipeWire persa", "connection to PipeWire lost").into())
         } else {
             Ok(())
         }
@@ -206,7 +213,7 @@ unsafe extern "C" fn on_state(
                 .to_string_lossy()
                 .into_owned()
         };
-        eprintln!("filtro: errore: {msg}");
+        eprintln!("{}", t!("filtro: errore: {msg}", "filter: error: {msg}"));
     }
 }
 
@@ -243,7 +250,7 @@ impl<P: Process> FilterNode<P> {
         proc: P,
     ) -> Result<Self, String> {
         if inputs.len() > MAX_PORTS || outputs.len() > MAX_PORTS {
-            return Err("troppe porte".into());
+            return Err(tr!("troppe porte", "too many ports").into());
         }
         let mut props = pw::properties::PropertiesBox::new();
         props.insert("media.type", "Audio");
@@ -255,7 +262,7 @@ impl<P: Process> FilterNode<P> {
         // SAFETY: core valido; le proprietà passano a `pw_filter_new`.
         let filter = unsafe { pw_sys::pw_filter_new(core.as_raw_ptr(), cname.as_ptr(), props.into_raw()) };
         if filter.is_null() {
-            return Err("pw_filter_new non riuscito".into());
+            return Err(tr!("pw_filter_new non riuscito", "pw_filter_new failed").into());
         }
         let mut data = Box::new(Data {
             proc,
@@ -295,7 +302,7 @@ impl<P: Process> FilterNode<P> {
                 };
                 if port.is_null() {
                     unsafe { pw_sys::pw_filter_destroy(filter) };
-                    return Err(format!("porta {} non creata", spec.name));
+                    return Err(t!("porta {} non creata", "port {} not created", spec.name));
                 }
                 if dir == pw_sys::PW_DIRECTION_INPUT {
                     &mut data.inports
@@ -337,7 +344,7 @@ impl<P: Process> FilterNode<P> {
     /// lettori video tengono l'audio a tempo. Dal ciclo principale.
     pub fn set_process_latency(&self, samples: u32) -> Result<(), String> {
         let bytes = process_latency_pod(samples)?;
-        let pod = pw::spa::pod::Pod::from_bytes(&bytes).ok_or("pod non valido")?;
+        let pod = pw::spa::pod::Pod::from_bytes(&bytes).ok_or(tr!("pod non valido", "invalid pod"))?;
         let mut params = [pod.as_raw_ptr() as *const spa_sys::spa_pod];
         // SAFETY: filtro valido; il pod vive fino alla fine della chiamata (PipeWire lo copia).
         let r = unsafe { pw_sys::pw_filter_update_params(self.filter, std::ptr::null_mut(), params.as_mut_ptr(), 1) };
@@ -560,14 +567,24 @@ impl Linker {
                     self.links.insert((op, ip), l);
                     made += 1;
                 }
-                Err(e) => eprintln!("collegamento {op} → {ip} non riuscito: {e}"),
+                Err(e) => eprintln!(
+                    "{}",
+                    t!(
+                        "collegamento {op} → {ip} non riuscito: {e}",
+                        "link {op} → {ip} failed: {e}"
+                    )
+                ),
             }
         }
         if made > 0 && self.complete() {
             if !self.quiet {
                 eprintln!(
                     "{}: {}",
-                    if self.linked_once { "ricollegato" } else { "collegato" },
+                    if self.linked_once {
+                        tr!("ricollegato", "linked again")
+                    } else {
+                        tr!("collegato", "linked")
+                    },
                     self.label
                 );
             }
@@ -600,7 +617,15 @@ impl Linker {
                     return;
                 }
                 if std::env::var_os("ACT_DEBUG").is_some() {
-                    eprintln!("porta {} del nodo {node}: {:?}", g.id, props.iter().collect::<Vec<_>>());
+                    eprintln!(
+                        "{}",
+                        t!(
+                            "porta {} del nodo {node}: {:?}",
+                            "port {} of node {node}: {:?}",
+                            g.id,
+                            props.iter().collect::<Vec<_>>()
+                        )
+                    );
                 }
                 self.ports.push(PortInfo {
                     id: g.id,
@@ -629,7 +654,13 @@ impl Linker {
         if self.nodes.remove(&id).is_some() {
             self.ports.retain(|p| p.node != id);
             if self.linked_once && !self.quiet {
-                eprintln!("un nodo è sparito: si ricollega quando ricompare");
+                eprintln!(
+                    "{}",
+                    t!(
+                        "un nodo è sparito: si ricollega quando ricompare",
+                        "a node has gone: it will be linked again when it comes back"
+                    )
+                );
             }
         } else if let Some(pair) = self.seen.remove(&id) {
             // un nostro collegamento è stato tolto (da fuori o perché è sparita una porta)

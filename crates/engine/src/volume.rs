@@ -4,6 +4,7 @@
 //! un punto e l'altro i punti non si possono confrontare, se cambia durante uno sweep la misura
 //! è da rifare. Qui si segue il volume del nodo e si tiene la storia dei valori diversi.
 
+use act_core::tr;
 use pipewire as pw;
 use pw::spa::param::ParamType;
 use pw::spa::pod::deserialize::PodDeserializer;
@@ -32,7 +33,7 @@ impl Volume {
     pub fn describe(&self) -> String {
         let one = |v: f32| format!("{:.0} % ({:+.1} dB)", pct(v), lin_db(v));
         let mut s = match self.channels.first() {
-            None => "sconosciuto".to_string(),
+            None => tr!("sconosciuto", "unknown").to_string(),
             Some((_, v0)) if self.channels.iter().all(|(_, v)| (v - v0).abs() < 1e-6) => one(*v0),
             _ => self
                 .channels
@@ -42,7 +43,7 @@ impl Volume {
                 .join(", "),
         };
         if self.mute {
-            s.push_str(", MUTO");
+            s.push_str(tr!(", MUTO", ", MUTED"));
         }
         s
     }

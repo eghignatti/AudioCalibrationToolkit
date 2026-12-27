@@ -7,5 +7,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+act-core = { path = "../core" }
 libc = "0.2"
 serde_json.workspace = true

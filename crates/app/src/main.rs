@@ -13,30 +13,52 @@ mod plot;
 mod progetto;
 mod prove;
 mod servizio;
+mod stile;
 mod store;
 
+use act_core::lingua::{self, Lingua, Testo};
 use act_core::target::PRESETS;
-use act_core::{PointFile, grid, peq_response, smooth};
+use act_core::{PointFile, grid, peq_response, smooth, t, tr};
 use act_session::project::{self, ORIGIN};
 use act_session::{DEFAULT_RANGE, Outcome, bypass_profile, files, names, paths, pos_of, profile, rms_dev};
 use eframe::egui;
-use egui::{Color32, RichText};
+use egui::RichText;
 use jobs::{Device, Job};
-use plot::{Curve, SERIES, WARN, freq_plot, freq_plot_zone};
+use misura::{channel_picker, running_job};
+use plot::{Curve, SERIES, freq_plot, freq_plot_zone};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
-use store::{AppSettings, Imported, Manifest, VarOpts, Variant};
+use stile::{Aiuto, Led};
+use store::{AppSettings, Imported, LangChoice, Manifest, VarOpts, Variant};
 
 fn main() -> eframe::Result {
+    // la lingua prima di tutto il resto: quella di ACT_LANG, poi quella scelta nella finestra
+    let settings = AppSettings::load();
+    if std::env::var_os(lingua::ENV).is_some_and(|v| !v.is_empty()) {
+        lingua::init();
+    } else {
+        settings.lang.apply();
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 860.0])
+            .with_inner_size(prove::shot_size().unwrap_or([1280.0, 860.0]))
+            .with_min_inner_size([860.0, 540.0])
             .with_title("ACT – Audio Calibration Toolkit")
             .with_app_id(paths::APP_ID),
         ..Default::default()
     };
-    eframe::run_native(paths::APP_ID, opts, Box::new(|_cc| Ok(Box::new(App::new()))))
+    eframe::run_native(
+        paths::APP_ID,
+        opts,
+        Box::new(move |cc| {
+            stile::applica(&cc.egui_ctx);
+            if let Some(t) = prove::shot_theme() {
+                cc.egui_ctx.set_theme(t);
+            }
+            Ok(Box::new(App::new(settings)))
+        }),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,16 +94,36 @@ enum Pending {
 /// Cartella della misura col rumore nel progetto (dentro: `p1/punto.json`, `p1/rec.wav`).
 const NOISE_DIR: &str = "rumore";
 
-const NOISE_HELP: &str = "Come Drizza: ogni cassa suona rumore marrone, una alla volta, mentre muovi piano il microfono \
-nella zona d'ascolto, all'altezza delle orecchie (circa mezzo metro intorno alla testa: avanti e indietro, a destra \
-e a sinistra, un po' su e giù). La misura è la media sul percorso, in una volta sola. Non dà ritardi né polarità, \
-la curva sul suono diretto e la verifica «lascia fuori uno».";
+/// Regole della misura (popup dei pulsanti che la fanno partire).
+const MEASURE_HELP: Testo = Testo(
+    "Le casse suonano forte: parti con il volume basso, poi alzalo finché il segnale sul rumore (S/R) supera 40–50 \
+     dB. Durante la misura non far suonare altro e non toccare più il volume: entra nella misura, e ACT avvisa se \
+     cambia.",
+    "The speakers play loud: start with the volume low, then raise it until the signal-to-noise ratio (SNR) is above \
+     40–50 dB. Do not play anything else during the measurement and do not touch the volume again: it is part of the \
+     measurement, and ACT warns you if it changes.",
+);
+
+const NOISE_HELP: Testo = Testo(
+    "Rumore marrone in movimento\nCome Drizza: ogni cassa suona rumore marrone, una alla volta, mentre muovi piano \
+     il microfono nella zona d'ascolto, all'altezza delle orecchie (circa mezzo metro intorno alla testa: avanti e \
+     indietro, destra e sinistra, un po' su e giù). Il risultato è la media sul percorso. Non dà ritardi, polarità, \
+     curva sul suono diretto e verifica nei punti.",
+    "Brown noise, moving mic\nLike Drizza: each speaker plays brown noise, one at a time, while you slowly move the \
+     microphone around the listening area at ear height (about half a metre around your head: back and forth, left \
+     and right, a little up and down). The result is the average along the path. It gives no delays, polarity, \
+     direct sound curve or check at the points.",
+);
 
 /// Intensità della correzione (id nelle scelte, nome).
-const INTENSITIES: [(&str, &str); 3] = [("soft", "delicata"), ("normal", "normale"), ("strong", "forte")];
+const INTENSITIES: [(&str, Testo); 3] = [
+    ("soft", Testo("delicata", "gentle")),
+    ("normal", Testo("normale", "normal")),
+    ("strong", Testo("forte", "strong")),
+];
 
 fn intensity_name(id: &str) -> &'static str {
-    INTENSITIES.iter().find(|i| i.0 == id).map_or("normale", |i| i.1)
+    INTENSITIES.iter().find(|i| i.0 == id).unwrap_or(&INTENSITIES[1]).1.s()
 }
 
 /// Nome di una variante dalle sue scelte, es. «ACT-piatta-normale-LR separati 30-17k».
@@ -95,23 +137,30 @@ fn auto_name(o: &VarOpts) -> String {
     let mut parts = vec![eq.to_string(), curve];
     if o.eq == "drizza" {
         parts.push(format!("{:.0}%", o.amount));
-        parts.push(if o.link == "tutti" { "LR uguali" } else { "LR separati" }.into());
+        parts.push(
+            if o.link == "tutti" {
+                tr!("LR uguali", "LR linked")
+            } else {
+                tr!("LR separati", "LR separate")
+            }
+            .into(),
+        );
     } else {
         parts.push(intensity_name(&o.intensity).into());
-        parts.push(format!("{} bande", o.bands));
+        parts.push(t!("{} bande", "{} bands", o.bands));
         parts.push(match o.link.as_str() {
-            "separati" => "LR separati".into(),
-            "sopra" => format!("LR uguali sopra {}", plot::fmt_hz(o.link_above)),
-            _ => "LR uguali".into(),
+            "separati" => tr!("LR separati", "LR separate").into(),
+            "sopra" => t!("LR uguali sopra {}", "LR linked above {}", plot::fmt_hz(o.link_above)),
+            _ => tr!("LR uguali", "LR linked").into(),
         });
     }
     if o.source == "rumore" {
-        parts.push("rumore".into());
+        parts.push(tr!("rumore", "noise").into());
     }
     let mut name = parts.join("-");
     if o.eq != "drizza" {
         if o.range_lo.is_none() && o.range_hi.is_none() {
-            name += " zona auto";
+            name += tr!(" zona auto", " auto range");
         } else {
             let z = |v: Option<f64>| v.map_or("auto".to_string(), plot::fmt_hz);
             name += &format!(" {}-{}", z(o.range_lo), z(o.range_hi));
@@ -191,7 +240,7 @@ struct App {
     calc_rx: Option<Receiver<CalcMsg>>,
     /// Correzioni già calcolate in questa sessione, per variante: scelte, risultato, avviso sul
     /// profilo salvato. Così rivedere una variante è immediato.
-    cache: std::collections::HashMap<String, (VarOpts, Outcome, Option<String>)>,
+    cache: std::collections::HashMap<String, (VarOpts, Outcome, bool)>,
     /// Calcolo in sottofondo delle varianti del progetto (all'apertura), con il suo numero di giro:
     /// i risultati di un giro vecchio (progetto o misure cambiati) si buttano.
     bg_rx: Option<Receiver<BgResult>>,
@@ -202,7 +251,7 @@ struct App {
     outcome_for: String,
     calc_err: String,
     /// Avviso: il profilo salvato non è quello che dà il calcolo di oggi.
-    stale: Option<String>,
+    stale: bool,
     sel_ch: usize,
 
     engine: Option<Job>,
@@ -232,7 +281,9 @@ struct App {
 /// importata da EasyEffects), `ACT_SHOT_CALC=1` (calcolo e
 /// verifica prima dello scatto), `ACT_SHOT_DO=misura|rumore|engine`, `ACT_SHOT_SAVE=file.actk` (salva
 /// prima dello scatto), `ACT_SHOT_AB=b` (attiva l'ultima variante), `ACT_SHOT_DEL=1` (conferma di
-/// eliminazione), `ACT_SHOT_VARIANTS=curva[:eq[:misure]],…`.
+/// eliminazione), `ACT_SHOT_VARIANTS=curva[:eq[:misure]],…`, `ACT_SHOT_SIZE=LxA` (finestra, in punti),
+/// `ACT_SHOT_THEME=chiaro|scuro`, `ACT_SHOT_MOUSE=x,y[:clic|doppio|destro];…` (mouse finto prima dello
+/// scatto, un passo dopo l'altro, in punti; l'ultimo resta fermo lì: si vedono popup e menu).
 struct Shot {
     path: String,
     frames: u32,
@@ -244,11 +295,11 @@ struct Shot {
     save: Option<PathBuf>,
     /// Varianti da calcolare (e verificare) una dopo l'altra.
     queue: Vec<String>,
+    mouse: prove::Mouse,
 }
 
 impl App {
-    fn new() -> App {
-        let settings = AppSettings::load();
+    fn new(settings: AppSettings) -> App {
         let shot = std::env::var("ACT_SHOT").ok().map(|path| Shot {
             path,
             frames: 0,
@@ -262,6 +313,7 @@ impl App {
             step: 0,
             save: std::env::var_os("ACT_SHOT_SAVE").map(PathBuf::from),
             queue: Vec::new(),
+            mouse: prove::Mouse::from_env(),
         });
         let mut a = App {
             tab: Tab::Misura,
@@ -300,7 +352,7 @@ impl App {
             outcome: None,
             outcome_for: String::new(),
             calc_err: String::new(),
-            stale: None,
+            stale: false,
             sel_ch: 0,
             engine: None,
             engine_log: Vec::new(),
@@ -397,7 +449,7 @@ impl App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.picking = None;
-                    self.status = "selettore di file non disponibile".into();
+                    self.status = tr!("selettore di file non disponibile", "file picker not available").into();
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -425,9 +477,13 @@ impl App {
             if let Some(ok) = j.done() {
                 let kind = kind.clone();
                 self.status = if ok {
-                    "misura finita".into()
+                    tr!("misura finita", "measurement finished").into()
                 } else {
-                    "misura non riuscita: vedi il registro".into()
+                    tr!(
+                        "misura non riuscita: vedi il registro",
+                        "measurement failed: see the log"
+                    )
+                    .into()
                 };
                 self.meas = None;
                 self.dirty = true;
@@ -441,7 +497,7 @@ impl App {
         if let Some(j) = &mut self.engine {
             self.engine_log = j.lines();
             if j.done().is_some() {
-                self.status = "engine di correzione chiuso".into();
+                self.status = tr!("engine di correzione chiuso", "correction engine closed").into();
                 self.engine = None;
             }
         }
@@ -485,6 +541,15 @@ impl App {
     }
 }
 
+/// Riga del registro da mettere in evidenza.
+fn is_warning(l: &str) -> bool {
+    // l'engine scrive nella lingua che aveva la finestra quando è partito
+    let l = l.to_lowercase();
+    ["attenzione", "non riuscit", "errore", "warning", "failed", "error"]
+        .iter()
+        .any(|w| l.contains(w))
+}
+
 fn log_view(ui: &mut egui::Ui, id: &str, lines: &[String], h: f32) {
     if lines.is_empty() {
         return;
@@ -494,12 +559,14 @@ fn log_view(ui: &mut egui::Ui, id: &str, lines: &[String], h: f32) {
         .max_height(h)
         .stick_to_bottom(true)
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
             for l in lines.iter().rev().take(300).rev() {
-                let c = if l.contains("attenzione") || l.contains("non riuscit") || l.contains("errore") {
-                    WARN
+                let c = if is_warning(l) {
+                    stile::avviso(ui)
                 } else {
-                    ui.visuals().text_color()
+                    ui.visuals().weak_text_color()
                 };
+                // tagliata a destra: il testo intero compare al passaggio del mouse
                 ui.add(
                     egui::Label::new(RichText::new(l).monospace().size(11.0).color(c))
                         .wrap_mode(egui::TextWrapMode::Truncate),
@@ -508,7 +575,72 @@ fn log_view(ui: &mut egui::Ui, id: &str, lines: &[String], h: f32) {
         });
 }
 
+/// Registro richiudibile; l'ultimo avviso resta visibile anche da chiuso.
+fn log_section(ui: &mut egui::Ui, id: &str, title: &str, lines: &[String], h: f32, open: bool) {
+    if lines.is_empty() {
+        return;
+    }
+    let r = egui::CollapsingHeader::new(title)
+        .id_salt(id)
+        .default_open(open)
+        .show(ui, |ui| log_view(ui, id, lines, h));
+    stile::segui(&r);
+    if r.fully_closed() {
+        if let Some(l) = lines.iter().rev().find(|l| is_warning(l)) {
+            stile::riga_avviso(ui, l, "");
+        }
+    }
+}
+
+/// Colonna a sinistra di una scheda (scorre da sola se non ci sta).
+fn side(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    egui::SidePanel::left(egui::Id::new(id))
+        .resizable(false)
+        .exact_width(width)
+        .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
+            left: 14,
+            right: 6,
+            top: 12,
+            bottom: 12,
+        }))
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("colonna")
+                .auto_shrink(false)
+                .show(ui, |ui| column(ui, add));
+        });
+}
+
+/// Contenuto che lascia libero, a destra, il posto della barra di scorrimento.
+fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.set_max_width(ui.available_width() - 8.0);
+    add(ui);
+}
+
+/// Parte principale di una scheda.
+fn page(ctx: &egui::Context, add: impl FnOnce(&mut egui::Ui)) {
+    egui::CentralPanel::default()
+        .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin {
+            left: 16,
+            right: 8,
+            top: 12,
+            bottom: 12,
+        }))
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("pagina")
+                .auto_shrink(false)
+                .show(ui, |ui| column(ui, add));
+        });
+}
+
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(s) = &mut self.shot {
+            s.mouse.feed(raw);
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.refresh_service();
@@ -520,19 +652,20 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending = Some(Pending::Quit);
         }
-        egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
-        egui::TopBottomPanel::bottom("stato").show(ctx, |ui| {
-            ui.label(RichText::new(&self.status).small());
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("pagina")
-                .show(ui, |ui| match self.tab {
-                    Tab::Misura => self.tab_misura(ui),
-                    Tab::Correzione => self.tab_correzione(ui),
-                    Tab::Dsp => self.dsp.ui(ui),
-                });
-        });
+        let bar = |m: egui::Margin| egui::Frame::side_top_panel(&ctx.style()).inner_margin(m);
+        egui::TopBottomPanel::top("top")
+            .frame(bar(egui::Margin::symmetric(12, 7)))
+            .show(ctx, |ui| self.top_bar(ui));
+        egui::TopBottomPanel::bottom("stato")
+            .frame(bar(egui::Margin::symmetric(14, 4)))
+            .show(ctx, |ui| {
+                ui.add(egui::Label::new(stile::tenue(&self.status)).truncate());
+            });
+        match self.tab {
+            Tab::Misura => self.tab_misura(ctx),
+            Tab::Correzione => self.tab_correzione(ctx),
+            Tab::Dsp => page(ctx, |ui| self.dsp.ui(ui)),
+        }
         self.save_dialog(ctx);
         self.delete_dialog(ctx);
         self.sync_manifest(true);
@@ -566,5 +699,24 @@ impl Drop for App {
     /// file `.actk`; se il programma si chiude male la copia resta e si può recuperare).
     fn drop(&mut self) {
         self.close_project();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_warning;
+
+    #[test]
+    fn avvisi_del_motore_nelle_due_lingue() {
+        for l in [
+            "attenzione: volume cambiato",
+            "misura non riuscita",
+            "warning: volume changed",
+            "measurement failed",
+            "Error: no reply",
+        ] {
+            assert!(is_warning(l), "{l}");
+        }
+        assert!(!is_warning("engine started on test_out"));
     }
 }

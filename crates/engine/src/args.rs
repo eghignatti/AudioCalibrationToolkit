@@ -1,5 +1,6 @@
 //! Lettura delle opzioni della riga di comando, uguale per tutti i comandi di `act-engine`.
 
+use act_core::t;
 use std::fmt::Display;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
@@ -25,13 +26,16 @@ impl Args {
 
     /// Valore dell'opzione appena letta.
     pub fn val(&mut self) -> Result<String, String> {
-        self.it.next().ok_or(format!("manca il valore di {}", self.key))
+        self.it
+            .next()
+            .ok_or(t!("manca il valore di {}", "missing value for {}", self.key))
     }
 
     /// Valore numerico.
     pub fn num<T: FromStr>(&mut self) -> Result<T, String> {
         let v = self.val()?;
-        v.parse().map_err(|_| format!("{}: numero non valido: {v}", self.key))
+        v.parse()
+            .map_err(|_| t!("{}: numero non valido: {v}", "{}: invalid number: {v}", self.key))
     }
 
     /// Valore numerico entro i limiti.
@@ -40,7 +44,7 @@ impl Args {
         if r.contains(&x) {
             Ok(x)
         } else {
-            Err(format!("{}: da {} a {}", self.key, r.start(), r.end()))
+            Err(t!("{}: da {} a {}", "{}: from {} to {}", self.key, r.start(), r.end()))
         }
     }
 
@@ -57,7 +61,11 @@ impl Args {
 
     /// Errore per un'opzione che non c'è.
     pub fn unknown<T>(&self, usage: &str) -> Result<T, String> {
-        Err(format!("opzione sconosciuta: {}\n\n{usage}", self.key))
+        Err(t!(
+            "opzione sconosciuta: {}\n\n{usage}",
+            "unknown option: {}\n\n{usage}",
+            self.key
+        ))
     }
 }
 
@@ -66,7 +74,12 @@ pub fn range(s: &str) -> Result<(Option<f64>, Option<f64>), String> {
     if s == "auto" {
         return Ok((None, None));
     }
-    let bad = || format!("zona non valida: {s} (es. 30-20000, 30-, auto)");
+    let bad = || {
+        t!(
+            "zona non valida: {s} (es. 30-20000, 30-, auto)",
+            "invalid range: {s} (e.g. 30-20000, 30-, auto)"
+        )
+    };
     let (lo, hi) = s.split_once('-').ok_or_else(bad)?;
     let num = |x: &str| match x.trim() {
         "" => Ok(None),

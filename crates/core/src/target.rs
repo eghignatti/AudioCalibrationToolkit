@@ -7,6 +7,7 @@
 use crate::cal::interp_log;
 use crate::grid::grid;
 use crate::js_round;
+use crate::lingua::Testo;
 use crate::smooth::{band_mean, smooth};
 
 /// Curva predefinita.
@@ -15,7 +16,7 @@ pub struct Preset {
     /// Identificativo (lo stesso di RoomCurve, per leggerne le impostazioni).
     pub id: &'static str,
     /// Nome mostrato.
-    pub name: &'static str,
+    pub name: Testo,
     /// Punti (Hz, dB), in ordine di frequenza.
     pub pts: &'static [(f64, f64)],
 }
@@ -25,7 +26,10 @@ pub const PRESETS: &[Preset] = &[
     // "automatica": i punti si calcolano dalle misure (vedi [`auto_target`]); qui solo il punto di partenza
     Preset {
         id: "auto",
-        name: "Automatica (segue gli alti delle tue casse)",
+        name: Testo(
+            "Automatica (segue gli alti delle tue casse)",
+            "Automatic (follows the highs of your speakers)",
+        ),
         pts: &[
             (20.0, 3.0),
             (60.0, 3.0),
@@ -39,7 +43,10 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "music",
-        name: "Musica (bassi +3 dB, alti quasi piatti)",
+        name: Testo(
+            "Musica (bassi +3 dB, alti quasi piatti)",
+            "Music (bass +3 dB, highs almost flat)",
+        ),
         pts: &[
             (20.0, 3.0),
             (60.0, 3.0),
@@ -54,7 +61,10 @@ pub const PRESETS: &[Preset] = &[
     // curve "da casa" delle ricerche sull'ascolto in ambiente: bassi più pieni e alti in leggera discesa
     Preset {
         id: "harman",
-        name: "Da ascolto in casa (bassi +6 dB, alti in discesa)",
+        name: Testo(
+            "Da ascolto in casa (bassi +6 dB, alti in discesa)",
+            "Home listening (bass +6 dB, falling highs)",
+        ),
         pts: &[
             (20.0, 6.0),
             (40.0, 5.8),
@@ -70,7 +80,10 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "tilt",
-        name: "In discesa costante (-1 dB per ottava)",
+        name: Testo(
+            "In discesa costante (-1 dB per ottava)",
+            "Constant slope (-1 dB per octave)",
+        ),
         pts: &[
             (20.0, 5.0),
             (100.0, 2.7),
@@ -81,14 +94,17 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "flat",
-        name: "Piatta",
+        name: Testo("Piatta", "Flat"),
         pts: &[(20.0, 0.0), (200.0, 0.0), (2000.0, 0.0), (20000.0, 0.0)],
     },
     // curve da cinema: in casa di solito suonano spente sugli alti.
     // Curva X SMPTE ST 202 / ISO 2969: piatta fino a 2 kHz, poi -3 dB/ottava (-7 dB a 10 kHz, -9 dB a 16 kHz)
     Preset {
         id: "x",
-        name: "Curva X SMPTE ST 202 (riferimento delle sale cinema)",
+        name: Testo(
+            "Curva X SMPTE ST 202 (riferimento delle sale cinema)",
+            "X curve SMPTE ST 202 (cinema reference)",
+        ),
         pts: &[
             (20.0, 0.0),
             (200.0, 0.0),
@@ -100,7 +116,10 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "xs",
-        name: "Curva X per sale piccole (ST 202, -1,5 dB/ott.)",
+        name: Testo(
+            "Curva X per sale piccole (ST 202, -1,5 dB/ott.)",
+            "X curve for small rooms (ST 202, -1.5 dB/oct)",
+        ),
         pts: &[
             (20.0, 0.0),
             (200.0, 0.0),
@@ -111,7 +130,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "xh",
-        name: "Curva X con bassi da casa (+5 dB)",
+        name: Testo("Curva X con bassi da casa (+5 dB)", "X curve with home bass (+5 dB)"),
         pts: &[
             (20.0, 5.0),
             (60.0, 4.0),
@@ -127,7 +146,10 @@ pub const PRESETS: &[Preset] = &[
     // (niente "rimbombo" tra 150 e 300 Hz)
     Preset {
         id: "home",
-        name: "Home theater (bassi pieni, alti come la sala piccola)",
+        name: Testo(
+            "Home theater (bassi pieni, alti come la sala piccola)",
+            "Home theater (full bass, highs like the small room)",
+        ),
         pts: &[
             (20.0, 4.0),
             (50.0, 4.0),

@@ -1,13 +1,23 @@
 # ACT – come si usa
 
+*[Read in English](usage.md)*
+
 ## Avvio
 
 ```
 act-audio
 ```
 
-Oppure dal menu, «ACT – Audio Calibration Toolkit». Installazione e compilazione: `README.md`.
+Oppure dal menu, «ACT – Audio Calibration Toolkit». Installazione e compilazione: [README](../README.it.md).
 `act-audio` cerca `act-engine` nella sua stessa cartella (oppure `ACT_ENGINE=percorso`).
+
+Nella finestra restano valori, stati e avvisi; le spiegazioni compaiono fermando il mouse su un comando o sul
+segno «i» accanto a un titolo, anche se il comando è spento (e allora dicono perché). I pulsanti con
+l'altoparlante fanno suonare le casse. I colori seguono il tema chiaro o scuro del sistema.
+
+In alto: il menu del progetto (il suo nome), «Salva», le schede e, a destra, cosa sta suonando e dove, e
+la lingua. Di partenza segue il sistema: italiano se il sistema è in italiano, altrimenti inglese. La riga di
+comando fa lo stesso, o la prende da `ACT_LANG=it|en`.
 
 ## Progetti
 
@@ -17,17 +27,19 @@ i punti misurati con le registrazioni originali (per poterli rianalizzare quando
 migliora), e le **varianti** della correzione, ognuna con le sue scelte, il profilo calcolato, la
 verifica "lascia fuori uno" e la misura di verifica. Riaprendo il file ritrovi tutto.
 
-- In alto: «Nuovo», «Apri…», «Recenti», «Salva», «Salva come…»; il pallino arancione e il titolo
-  della finestra dicono se ci sono modifiche non salvate; chiudendo o cambiando progetto ACT chiede
+- Clic sul nome del progetto, in alto a sinistra: «Nuovo», «Apri…», «Recenti», «Salva come…», «Importa
+  misure…». Accanto, «Salva»: colorato quando ci sono modifiche non salvate (lo dice anche il pallino nel
+  titolo della finestra); chiudendo o cambiando progetto ACT chiede
   se salvarle. All'avvio si riapre l'ultimo progetto.
 - «Importa misure…»: progetto nuovo da una cartella di `act-engine measure --save` (p1, p2, …).
 - Il file è un archivio ZIP (JSON e WAV): si apre anche con un programma qualsiasi. Circa 2 MB per
-  punto.
+  punto. Un progetto fatto in una lingua si apre anche nell'altra; i nomi delle varianti restano quelli di quando
+  sono nate.
 - Se ACT si chiude male, alla riapertura propone di recuperare il progetto non salvato.
 
 Fuori dal progetto restano solo, in `~/.config/audio-calibration-toolkit/` (nome per esteso perché
 `act` è anche un altro programma che usa `~/.config/act/`):
-- `impostazioni.json`: file recenti e ultime cartelle usate;
+- `impostazioni.json`: file recenti, ultime cartelle usate, lingua;
 - `uscite/<uscita>.json`: il profilo che l'engine applica a quell'uscita (serve anche a GUI chiusa).
 
 Mentre è aperto, il progetto vive in una copia di lavoro in `~/.cache/audio-calibration-toolkit/aperti/`,
@@ -36,25 +48,31 @@ tolta alla chiusura. In Flatpak le stesse cartelle stanno dentro `~/.var/app/<id
 
 ## 1 · Misura
 
-- Uscita: il dispositivo delle casse (non quello di ACT). Canali: FL e FR per un 2.0.
-- Microfono e suo ingresso; file di calibrazione facoltativo (senza: niente aumenti sopra
-  8 kHz, correzione fino a 16 kHz).
-- Livello dello sweep: si parte da −20 dBFS e si alza il volume delle casse finché il rapporto
-  segnale/rumore (S/R, accanto a ogni punto) supera 40–50 dB. Poi il volume non si tocca più.
-- Punti: 9 nella disposizione suggerita (passa col mouse su «Punti»). «Misura»/«Rifai» per un
-  punto; «di seguito» li fa tutti da lì, con la pausa per spostare il microfono (due note = sposta,
-  tre note = finito).
+A sinistra l'impianto e i punti, a destra le risposte misurate.
 
-Tipo di misura (in alto a destra):
-- «Sweep in più punti (standard)»: quella sopra. Dà risposte all'impulso, ritardi, dispersione fra
+- «Uscita»: il dispositivo delle casse (non quello di ACT). «Canali»: FL e FR per un 2.0. La freccia
+  circolare accanto a «Impianto» rilegge i dispositivi.
+- «Microfono» e suo «Ingresso»; «Calibrazione»: file facoltativo (senza: niente aumenti sopra
+  8 kHz, correzione fino a 16 kHz).
+- «Livello» dello sweep: si parte da −20 dBFS e si alza il volume delle casse finché il rapporto
+  segnale/rumore (S/R, accanto a ogni punto) supera 40–50 dB. Poi il volume non si tocca più. Un punto con
+  segnale debole o assente ha un avviso.
+- «Punti»: 9 nella disposizione suggerita (mouse sul segno «i» accanto a «Punti»). «Misura»/«Rifai» per un
+  punto (il prossimo da misurare è colorato); l'altoparlante con «»» a destra misura di seguito da lì
+  all'ultimo, con la «Pausa» per spostare il microfono (due note = sposta, tre note = finito).
+
+Tipo di misura (in alto a sinistra):
+- «Sweep nei punti» (standard): quella sopra. Dà risposte all'impulso, ritardi, dispersione fra
   i punti e la verifica «lascia fuori uno».
-- «Rumore marrone in movimento» (come Drizza): ogni cassa suona rumore marrone per «Rumore per
-  cassa» secondi (15 predefiniti), una alla volta; intanto si muove piano il microfono nella zona
+- «Rumore in movimento» (come Drizza): ogni cassa suona rumore marrone per la «Durata» scelta
+  (15 secondi predefiniti), una alla volta; intanto si muove piano il microfono nella zona
   d'ascolto, all'altezza delle orecchie (circa mezzo metro intorno alla testa, avanti e indietro,
   destra e sinistra, un po' su e giù). Tre note alla fine. Il risultato è la media sul percorso,
   in una misura sola (nel progetto in `rumore/`). Niente ritardi, polarità, curva sul suono
   diretto, verifica «lascia fuori uno». Il grafico la confronta con la media dei punti con lo
   sweep, se ci sono.
+
+Nei grafici la legenda sta sopra le curve: clic su una voce la nasconde o la mostra, Alt+clic lascia solo quella.
 
 Le due misure possono stare nello stesso progetto: ogni variante sceglie quale usare («Misure»
 nella scheda Correzione), così si confrontano anche in ascolto.
@@ -75,7 +93,7 @@ Metodo dell'EQ (tendina «EQ»):
 Partenza: curva piatta, EQ di ACT, intensità normale, 16 bande, L e R uguali sopra 300 Hz, zona
 35 Hz–17 kHz. «Bande» è il numero massimo di campane per canale (il calcolo si ferma prima se
 un'altra non serve; con L e R uguali sopra una frequenza le campane comuni contano nel totale). La
-zona scelta a mano vale anche senza calibrazione del microfono (senza spunta la trova il calcolo,
+zona scelta a mano vale anche senza calibrazione del microfono (senza spunta, «auto», la trova il calcolo,
 al massimo 16 kHz senza calibrazione); senza calibrazione niente aumenti sopra 8 kHz.
 
 Prima di calcolare il grafico è un'anteprima: misura (media dei punti), curva obiettivo e due linee
@@ -85,7 +103,7 @@ torna all'anteprima delle scelte nuove, finché non si calcola.
 
 Varianti: in alto le scelte, «Calcola» crea una variante nuova con quelle scelte e il nome composto
 dalle scelte (es. «ACT-piatta-normale-16 bande-LR uguali sopra 300 35-17k», «… zona auto» senza zona a mano);
-se una variante con le stesse scelte c'è già, ricalcola quella. Accanto a «Calcola» è scritto cosa
+se una variante con le stesse scelte c'è già, ricalcola quella. Il popup di «Calcola» dice cosa
 farà. L'elenco delle varianti sta a sinistra del grafico: clic per vederla (le scelte in alto
 diventano le sue, da cui partire per la prossima), doppio clic per metterla in ascolto, tasto
 destro per rinominarla (Invio conferma, Esc annulla), cestino per eliminarla (chiede conferma). Sotto il nome, la verifica se è stata fatta.
@@ -99,10 +117,11 @@ Curva obiettivo: «Piatta» (predefinita) rende piatta la risposta in stanza al 
 «Piatta sul suono diretto» sotto 200 Hz è uguale, sopra 500 Hz rende piatto il suono diretto della
 cassa e lascia alla stanza il suo andamento (nel grafico compare il suono diretto stimato). Poi
 intensità, metodo dell'EQ (ACT o come RoomCurve), L e R (separati, uguali sopra
-300 Hz: predefinito, tutti uguali), zona a mano. «Calcola», poi «Verifica (lascia fuori uno)»:
+300 Hz: predefinito, tutti uguali), zona a mano. «Calcola», poi «Verifica» («lascia fuori uno»):
 quanto la correzione regge nei punti non usati per calcolarla (è il numero più onesto per
-confrontare scelte diverse). «Esporta file…» per altri
-programmi, nella cartella che scegli.
+confrontare scelte diverse). «Esporta…» per altri
+programmi, nella cartella che scegli. Sotto il grafico: la tabella per canale e, da aprire con un clic, le
+campane, la verifica con il microfono e il registro dell'engine.
 
 ### Ascolto (nella scheda Correzione)
 
@@ -114,11 +133,11 @@ bypass è una dissolvenza, senza interrompere l'audio. Tutte le varianti (anche 
 bypass suonano forti uguali: stesso volume percepito (ponderazione A) sulla media dei punti misurati,
 con i picchi di tutti sotto 0 dB, così l'engine non abbassa nessuno per conto suo e il confronto non
 premia la versione più forte. Chiudendo la finestra l'engine si ferma. I messaggi dell'engine sono
-sotto il grafico.
+in «Registro dell'engine», sotto il grafico.
 
 Con il servizio acceso (sotto) la GUI non avvia un engine suo: il doppio clic scrive il profilo
 dell'uscita del progetto e lo applica il servizio, anche a finestra chiusa. Sopra l'elenco: «Bypass»
-e «Togli ACT da <uscita>» (il servizio smette di correggere quell'uscita). Se sull'uscita suona un
+e «Togli ACT» (il servizio smette di correggere quell'uscita). Se sull'uscita suona un
 profilo di un altro progetto, è scritto lì. Progetti senza misure (per esempio le cuffie): nella
 scheda Misura si sceglie l'uscita, nella Correzione «Importa da EasyEffects…» e doppio clic.
 

@@ -7,6 +7,7 @@
 //!   servizio si avvia da qui, staccato dalla finestra; per spegnerlo c'è `paths::service_stop_request`.
 
 use crate::jobs::engine_path;
+use act_core::{lingua, t, tr};
 use act_session::paths;
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -136,9 +137,11 @@ fn flatpak(on: bool) -> Result<(), String> {
         return stop_service();
     }
     if !granted {
-        return Err(
-            "il sistema non ha dato il permesso di partire all'accesso (impostazioni delle applicazioni)".into(),
-        );
+        return Err(tr!(
+            "il sistema non ha dato il permesso di partire all'accesso (impostazioni delle applicazioni)",
+            "the system did not allow starting at login (application settings)"
+        )
+        .into());
     }
     std::fs::create_dir_all(paths::config_dir()).map_err(|e| e.to_string())?;
     std::fs::write(marker(), "").map_err(|e| e.to_string())?;
@@ -154,6 +157,7 @@ fn start_service() -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let mut c = Command::new(engine_path());
     c.args(["serve", "--retry"])
+        .env(lingua::ENV, lingua::get().code())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -164,10 +168,15 @@ fn start_service() -> Result<(), String> {
             Ok(())
         })
     };
-    let mut child = c.spawn().map_err(|e| format!("servizio non avviato: {e}"))?;
+    let mut child = c
+        .spawn()
+        .map_err(|e| t!("servizio non avviato: {e}", "service not started: {e}"))?;
     // raccoglie il processo quando finisce, se la GUI è ancora aperta
     std::thread::spawn(move || child.wait());
-    wait(paths::service_running, "il servizio non parte")
+    wait(
+        paths::service_running,
+        tr!("il servizio non parte", "the service does not start"),
+    )
 }
 
 fn stop_service() -> Result<(), String> {
@@ -175,7 +184,10 @@ fn stop_service() -> Result<(), String> {
         return Ok(());
     }
     std::fs::write(paths::service_stop_request(), "").map_err(|e| e.to_string())?;
-    wait(|| !paths::service_running(), "il servizio non si chiude")
+    wait(
+        || !paths::service_running(),
+        tr!("il servizio non si chiude", "the service does not close"),
+    )
 }
 
 fn wait(done: impl Fn() -> bool, err: &str) -> Result<(), String> {
@@ -212,7 +224,11 @@ fn request_background(on: bool) -> Result<bool, String> {
             ("handle_token", token.as_str().into()),
             (
                 "reason",
-                "Tenere accesa la correzione dell'audio anche a finestra chiusa".into(),
+                tr!(
+                    "Tenere accesa la correzione dell'audio anche a finestra chiusa",
+                    "Keep the audio correction on even with the window closed"
+                )
+                .into(),
             ),
             ("autostart", on.into()),
             ("commandline", vec!["act-engine", "serve", "--retry"].into()),
@@ -223,5 +239,5 @@ fn request_background(on: bool) -> Result<bool, String> {
         let yes = |k: &str| res.get(k).and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
         Ok(code == 0 && yes("background") && yes("autostart") == on)
     };
-    go().map_err(|e| format!("portale Background: {e}"))
+    go().map_err(|e| t!("portale Background: {e}", "Background portal: {e}"))
 }

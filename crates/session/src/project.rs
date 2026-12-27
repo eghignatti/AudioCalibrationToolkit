@@ -13,6 +13,7 @@
 //! lavora lì (le misure di `act-engine` scrivono lì) e salvando si riscrive l'archivio intero,
 //! prima in un file temporaneo e poi con una rinomina: un salvataggio interrotto non rovina il file.
 
+use act_core::t;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -109,7 +110,7 @@ fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
 /// Scrive la cartella di lavoro `dir` nel file di progetto `file` (sostituendolo per intero).
 pub fn pack(dir: &Path, file: &Path) -> Result<(), String> {
     if !dir.join(MANIFEST).is_file() {
-        return Err(format!("{}: manca {MANIFEST}", dir.display()));
+        return Err(t!("{}: manca {MANIFEST}", "{}: {MANIFEST} is missing", dir.display()));
     }
     let tmp = file.with_extension(format!("{EXT}.tmp"));
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", tmp.display());
@@ -143,16 +144,26 @@ pub fn pack(dir: &Path, file: &Path) -> Result<(), String> {
 pub fn unpack(file: &Path, dir: &Path) -> Result<(), String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
     let f = std::fs::File::open(file).map_err(|e| err(&e))?;
-    let mut z = zip::ZipArchive::new(std::io::BufReader::new(f))
-        .map_err(|e| format!("{}: non è un progetto ACT ({e})", file.display()))?;
+    let mut z = zip::ZipArchive::new(std::io::BufReader::new(f)).map_err(|e| {
+        t!(
+            "{}: non è un progetto ACT ({e})",
+            "{}: not an ACT project ({e})",
+            file.display()
+        )
+    })?;
     if z.by_name(MANIFEST).is_err() {
-        return Err(format!("{}: non è un progetto ACT (manca {MANIFEST})", file.display()));
+        return Err(t!(
+            "{}: non è un progetto ACT (manca {MANIFEST})",
+            "{}: not an ACT project ({MANIFEST} is missing)",
+            file.display()
+        ));
     }
     for i in 0..z.len() {
         let mut e = z.by_index(i).map_err(|x| err(&x))?;
         let Some(rel) = e.enclosed_name() else {
-            return Err(format!(
+            return Err(t!(
                 "{}: percorso non valido nell'archivio: {:?}",
+                "{}: invalid path in the archive: {:?}",
                 file.display(),
                 e.name()
             ));
@@ -177,8 +188,9 @@ pub fn unpack(file: &Path, dir: &Path) -> Result<(), String> {
 pub fn import_points(src: &Path, dir: &Path) -> Result<Vec<usize>, String> {
     let ks = crate::point_numbers(src);
     if ks.is_empty() {
-        return Err(format!(
+        return Err(t!(
             "{}: nessun punto misurato (cartelle p1, p2, … con punto.json)",
+            "{}: no measured points (folders p1, p2, … with punto.json)",
             src.display()
         ));
     }

@@ -14,9 +14,11 @@
 use crate::args;
 use crate::pw::{self, Cycle, End, FilterNode, PortSpec, Process, Route};
 use crate::volume::{self, Volume};
+use act_core::lingua::Testo;
 use act_core::measure::{MeasWarning, Method, Plan, PointFile, PointMeas, analyze};
 use act_core::noise::{NoisePlan, NoiseWarning, analyze_noise, brown_noise};
 use act_core::{ChannelMeas, MicCal, grid};
+use act_core::{t, tr};
 use act_session::files::{load_cal, write_atomic};
 use pipewire as pwr;
 use std::cell::{Cell, RefCell};
@@ -216,7 +218,7 @@ impl Program {
             starts: (0..plan.channels).map(|i| plan.start(i)).collect(),
             len: plan.len(),
             fs: plan.fs,
-            what: "rumore",
+            what: tr!("rumore", "noise"),
         }
     }
 }
@@ -261,7 +263,8 @@ struct Args {
     noise: Option<f64>,
 }
 
-const USAGE: &str = "act-engine measure [--out NODO] [--channels FL,FR] [--in NODO] [--in-port PORTA] \
+const USAGE: Testo = Testo(
+    "act-engine measure [--out NODO] [--channels FL,FR] [--in NODO] [--in-port PORTA] \
                      [--level DBFS] [--cal FILE] [--save CARTELLA] [--points N] [--start K] [--pause S] \
                      [--metodo act|roomcurve] [--noise SECONDI]
 
@@ -285,11 +288,40 @@ poi il punto dopo; alla fine tre note.
   --noise S   al posto degli sweep: rumore marrone per S secondi su ogni canale, uno alla volta,
               mentre si muove piano il microfono nella zona d'ascolto (come Drizza). Una sola
               misura, media sul percorso; --level è il picco del rumore. Con --save: punto.json
-              e rec.wav nella cartella (niente risposte all'impulso)";
+              e rec.wav nella cartella (niente risposte all'impulso)",
+    "act-engine measure [--out NODE] [--channels FL,FR] [--in NODE] [--in-port PORT] \
+                     [--level DBFS] [--cal FILE] [--save FOLDER] [--points N] [--start K] [--pause S] \
+                     [--method act|roomcurve] [--noise SECONDS]
+
+Plays one sweep per channel on the output (first FL, then FR, …) and records the microphone.
+With several points: two short notes at the end of each point (move the microphone), then the pause,
+then the next point; three notes at the end.
+  --out       output node (default: the system default output)
+  --channels  channels to measure, in order (default FL,FR, or the first two)
+  --in        microphone node (default: the system default input)
+  --in-port   microphone port, by name or channel (default: the first capture port)
+  --level     peak level of the sweep in dBFS (default -20, at most -3)
+  --cal       microphone calibration file (optional)
+  --save      saves recording, impulse responses and frequency responses here
+              (with several points: a subfolder p1, p2, … per point, with punto.json)
+  --points    points to measure (default 1)
+  --start     point to start from, to resume or redo (default 1)
+  --only      redoes only point K (with --points N to know how many there are)
+  --pause     seconds between one point and the next to move the microphone (default 25)
+  --method    analysis: act (default: more accurate bass, noise by frequency) or roomcurve
+              (like RoomCurve, for comparisons)
+  --noise S   instead of sweeps: brown noise for S seconds on each channel, one at a time,
+              while you slowly move the microphone around the listening area (like Drizza). A single
+              measurement, averaged along the path; --level is the peak of the noise. With --save:
+              punto.json and rec.wav in the folder (no impulse responses)",
+);
 
 /// Metodo di analisi degli sweep (valore di `--metodo`).
 pub(crate) fn sweep_method(it: &mut args::Args) -> Result<Method, String> {
-    it.one_of(|s| Method::parse(s).filter(|m| *m != Method::Noise), "act o roomcurve")
+    it.one_of(
+        |s| Method::parse(s).filter(|m| *m != Method::Noise),
+        tr!("act o roomcurve", "act or roomcurve"),
+    )
 }
 
 fn parse(v: Vec<String>) -> Result<Args, String> {
@@ -325,23 +357,30 @@ fn parse(v: Vec<String>) -> Result<Args, String> {
                 a.only = true;
             }
             "--pause" => a.pause = it.num_in(0.0..=600.0)?,
-            "--metodo" => a.method = sweep_method(&mut it)?,
+            "--method" | "--metodo" => a.method = sweep_method(&mut it)?,
             "--noise" => a.noise = Some(it.num_in(3.0..=120.0)?),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
             }
-            _ => return it.unknown(USAGE),
+            _ => return it.unknown(USAGE.s()),
         }
     }
     if !a.level.is_finite() || a.level > MAX_LEVEL {
-        return Err(format!("livello troppo alto: al massimo {MAX_LEVEL} dBFS"));
+        return Err(t!(
+            "livello troppo alto: al massimo {MAX_LEVEL} dBFS",
+            "level too high: at most {MAX_LEVEL} dBFS"
+        ));
     }
     if a.points == 0 || a.start == 0 || a.start > a.points {
-        return Err("punti non validi: serve 1 ≤ --start ≤ --points".into());
+        return Err(tr!(
+            "punti non validi: serve 1 ≤ --start ≤ --points",
+            "invalid points: 1 ≤ --start ≤ --points is needed"
+        )
+        .into());
     }
     if a.points > 1 && a.save.is_none() {
-        return Err("con più punti serve --save".into());
+        return Err(tr!("con più punti serve --save", "several points need --save").into());
     }
     Ok(a)
 }
@@ -360,19 +399,23 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
     let plan = Plan::new(fs, a.channels.len());
     let gains = vec![a.level; a.channels.len()];
     eprintln!(
-        "misura: {} su {}, microfono {}, sweep a {:.1} dBFS, {:.1} s, {fs} Hz",
-        a.channels.join(", "),
-        a.out,
-        a.input,
-        a.level,
-        plan.duration()
+        "{}",
+        t!(
+            "misura: {} su {}, microfono {}, sweep a {:.1} dBFS, {:.1} s, {fs} Hz",
+            "measurement: {} on {}, microphone {}, sweep at {:.1} dBFS, {:.1} s, {fs} Hz",
+            a.channels.join(", "),
+            a.out,
+            a.input,
+            a.level,
+            plan.duration()
+        )
     );
     let multi = a.points > 1 || a.start > 1;
     let end = if a.only { a.start } else { a.points };
     let mut first_vol: Option<Volume> = None;
     for k in a.start..=end {
         if multi {
-            eprintln!("— punto {k} di {}", a.points);
+            eprintln!("{}", t!("— punto {k} di {}", "— point {k} of {}", a.points));
         }
         let last = k == end;
         let c = if multi {
@@ -386,12 +429,18 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
         for (node, v) in &vols {
             match v {
                 Some(v) => {
-                    eprintln!("volume di {node}: {}", v.describe());
+                    eprintln!("{}", t!("volume di {node}: {}", "volume of {node}: {}", v.describe()));
                     if v.mute {
-                        eprintln!("attenzione: {node} è muto");
+                        eprintln!("{}", t!("attenzione: {node} è muto", "warning: {node} is muted"));
                     }
                 }
-                None => eprintln!("volume di {node}: non letto (il nodo non ha un volume)"),
+                None => eprintln!(
+                    "{}",
+                    t!(
+                        "volume di {node}: non letto (il nodo non ha un volume)",
+                        "volume of {node}: not read (the node has no volume)"
+                    )
+                ),
             }
         }
         let vol = volume::combine(&vols);
@@ -399,9 +448,13 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
             match &first_vol {
                 None => first_vol = Some(v.clone()),
                 Some(f) if !f.same(v) => eprintln!(
-                    "attenzione: volume diverso dal primo punto di questa sessione ({} invece di {}): calibrate lo compensa",
-                    v.describe(),
-                    f.describe()
+                    "{}",
+                    t!(
+                        "attenzione: volume diverso dal primo punto di questa sessione ({} invece di {}): calibrate lo compensa",
+                        "warning: volume different from the first point of this session ({} instead of {}): calibrate compensates for it",
+                        v.describe(),
+                        f.describe()
+                    )
                 ),
                 _ => {}
             }
@@ -415,10 +468,13 @@ pub fn main(v: Vec<String>) -> Result<(), String> {
                 ..point(&a, plan.fs, glitches, vol.as_ref(), m.channels.clone())
             };
             save(&d, &rec, &pf)?;
-            eprintln!("salvato in {d}");
+            eprintln!("{}", t!("salvato in {d}", "saved to {d}"));
         }
         if !last {
-            eprintln!("sposta il microfono: {:.0} s", a.pause);
+            eprintln!(
+                "{}",
+                t!("sposta il microfono: {:.0} s", "move the microphone: {:.0} s", a.pause)
+            );
             sess.pause(a.pause)?;
         }
     }
@@ -431,52 +487,88 @@ fn noise_main(sess: &Session, a: &Args, fs: f64, secs: f64, cal: Option<&MicCal>
     let pg = Program::noise(&plan);
     let gains = vec![a.level; a.channels.len()];
     eprintln!(
-        "misura col rumore marrone: {} su {}, microfono {}, picco {:.1} dBFS, {secs:.0} s per canale ({:.0} s in tutto), {fs} Hz",
-        a.channels.join(", "),
-        a.out,
-        a.input,
-        a.level,
-        plan.duration()
+        "{}",
+        t!(
+            "misura col rumore marrone: {} su {}, microfono {}, picco {:.1} dBFS, {secs:.0} s per canale ({:.0} s in tutto), {fs} Hz",
+            "brown noise measurement: {} on {}, microphone {}, peak {:.1} dBFS, {secs:.0} s per channel ({:.0} s in all), {fs} Hz",
+            a.channels.join(", "),
+            a.out,
+            a.input,
+            a.level,
+            plan.duration()
+        )
     );
-    eprintln!("durante il rumore muovi piano il microfono nella zona d'ascolto, all'altezza delle orecchie");
+    eprintln!(
+        "{}",
+        t!(
+            "durante il rumore muovi piano il microfono nella zona d'ascolto, all'altezza delle orecchie",
+            "during the noise slowly move the microphone around the listening area, at ear height"
+        )
+    );
     let (rec, glitches, vols) = sess.measure(a, &pg, &gains, cue(fs, 3))?;
     let g = 10f64.powf(a.level / 20.0) as f32;
     let played: Vec<Vec<f32>> = pg.signals.iter().map(|x| x.iter().map(|v| v * g).collect()).collect();
     let m = analyze_noise(&rec, &plan, &played, cal);
     eprintln!(
-        "registrazione: picco {:.1} dBFS, rumore di fondo {:.1} dBFS",
-        m.peak_dbfs, m.noise_dbfs
+        "{}",
+        t!(
+            "registrazione: picco {:.1} dBFS, rumore di fondo {:.1} dBFS",
+            "recording: peak {:.1} dBFS, background noise {:.1} dBFS",
+            m.peak_dbfs,
+            m.noise_dbfs
+        )
     );
     for (ch, c) in a.channels.iter().zip(&m.channels) {
         if c.arrival.is_none() {
-            eprintln!("{ch}: nessun segnale");
+            eprintln!("{}", t!("{ch}: nessun segnale", "{ch}: no signal"));
         } else {
-            eprintln!("{ch}: segnale/rumore {:.0} dB (50 Hz–16 kHz)", c.snr);
+            eprintln!(
+                "{}",
+                t!(
+                    "{ch}: segnale/rumore {:.0} dB (50 Hz–16 kHz)",
+                    "{ch}: signal/noise {:.0} dB (50 Hz–16 kHz)",
+                    c.snr
+                )
+            );
         }
     }
     if glitches > 0 {
-        eprintln!("attenzione: {glitches} salti del grafo durante la misura (cicli persi): meglio rifarla");
+        eprintln!(
+            "{}",
+            t!(
+                "attenzione: {glitches} salti del grafo durante la misura (cicli persi): meglio rifarla",
+                "warning: {glitches} graph skips during the measurement (lost cycles): better to redo it"
+            )
+        );
     }
     for w in &m.warnings {
         eprintln!(
-            "attenzione: {}",
-            match w {
-                NoiseWarning::Clipped { samples } =>
-                    format!("microfono saturato ({samples} campioni sopra 0,98): abbassa il livello"),
-                NoiseWarning::WeakSignal { index, snr } => format!(
-                    "{}: segnale debole ({snr:.0} dB): alza il livello o il volume delle casse",
-                    a.channels[*index]
-                ),
-                NoiseWarning::NoSignal { index } => format!(
-                    "{}: nessun suono della cassa nella registrazione (spenta? microfono giusto?)",
-                    a.channels[*index]
-                ),
-            }
+            "{}",
+            t!(
+                "attenzione: {}",
+                "warning: {}",
+                match w {
+                    NoiseWarning::Clipped { samples } => t!(
+                        "microfono saturato ({samples} campioni sopra 0,98): abbassa il livello",
+                        "microphone clipped ({samples} samples above 0.98): lower the level"
+                    ),
+                    NoiseWarning::WeakSignal { index, snr } => t!(
+                        "{}: segnale debole ({snr:.0} dB): alza il livello o il volume delle casse",
+                        "{}: weak signal ({snr:.0} dB): raise the level or the speaker volume",
+                        a.channels[*index]
+                    ),
+                    NoiseWarning::NoSignal { index } => t!(
+                        "{}: nessun suono della cassa nella registrazione (spenta? microfono giusto?)",
+                        "{}: no sound from the speaker in the recording (switched off? right microphone?)",
+                        a.channels[*index]
+                    ),
+                }
+            )
         );
     }
     for (node, v) in &vols {
         if let Some(v) = v {
-            eprintln!("volume di {node}: {}", v.describe());
+            eprintln!("{}", t!("volume di {node}: {}", "volume of {node}: {}", v.describe()));
         }
     }
     let vol = volume::combine(&vols);
@@ -488,7 +580,7 @@ fn noise_main(sess: &Session, a: &Args, fs: f64, secs: f64, cal: Option<&MicCal>
             ..point(a, fs, glitches, vol.as_ref(), m.channels.clone())
         };
         save(dir, &rec, &pf)?;
-        eprintln!("salvato in {dir}");
+        eprintln!("{}", t!("salvato in {dir}", "saved to {dir}"));
     }
     Ok(())
 }
@@ -514,9 +606,13 @@ impl Process for RateProbe {
 fn not_linked(l: &pw::SharedLinker) -> String {
     let miss = l.borrow().missing_nodes();
     if miss.is_empty() {
-        "collegamenti non riusciti (porte non trovate?)".into()
+        tr!(
+            "collegamenti non riusciti (porte non trovate?)",
+            "links failed (ports not found?)"
+        )
+        .into()
     } else {
-        format!("nodi non trovati: {}", miss.join(", "))
+        t!("nodi non trovati: {}", "nodes not found: {}", miss.join(", "))
     }
 }
 
@@ -546,7 +642,7 @@ impl Session {
 
     fn check(&self) -> Result<(), String> {
         if self.interrupted.get() {
-            Err("misura interrotta".into())
+            Err(tr!("misura interrotta", "measurement stopped").into())
         } else {
             Ok(())
         }
@@ -568,17 +664,27 @@ impl Session {
         if a.out.is_empty() || a.input.is_empty() || a.channels.is_empty() {
             let seen = crate::devices::list(&self.cl)?;
             if a.out.is_empty() {
-                a.out = seen.default_sink().ok_or("nessuna uscita trovata: indica --out")?;
+                a.out = seen.default_sink().ok_or(tr!(
+                    "nessuna uscita trovata: indica --out",
+                    "no output found: use --out"
+                ))?;
             }
             if a.input.is_empty() {
-                a.input = seen.default_source().ok_or("nessun microfono trovato: indica --in")?;
+                a.input = seen.default_source().ok_or(tr!(
+                    "nessun microfono trovato: indica --in",
+                    "no microphone found: use --in"
+                ))?;
             }
             if a.channels.is_empty() {
                 a.channels = seen.stereo_channels(&a.out);
             }
         }
         if a.channels.is_empty() || a.channels.len() > crate::rt::MAX_PORTS {
-            return Err(format!("canali di {} non trovati: indica --channels", a.out));
+            return Err(t!(
+                "canali di {} non trovati: indica --channels",
+                "channels of {} not found: use --channels",
+                a.out
+            ));
         }
         Ok(())
     }
@@ -597,7 +703,14 @@ impl Session {
             .iter()
             .map(|c| PortSpec::new(format!("out_{c}"), c))
             .collect();
-        let filter = FilterNode::new(&self.cl.core, name, "ACT – misura", &ins, &outs, proc)?;
+        let filter = FilterNode::new(
+            &self.cl.core,
+            name,
+            tr!("ACT – misura", "ACT – measurement"),
+            &ins,
+            &outs,
+            proc,
+        )?;
         let mut routes = vec![Route::new(
             End::new(&a.input, a.in_port.clone().unwrap_or_else(|| "*".into())),
             End::new(name, "in_mic"),
@@ -685,20 +798,36 @@ impl Session {
                     let p = sh.pos.load(Ordering::Relaxed);
                     let k = starts.iter().rposition(|&s| p >= s).unwrap_or(usize::MAX);
                     if k != last.get() && k < channels.len() {
-                        eprintln!("{what} {} di {}: {}", k + 1, channels.len(), channels[k]);
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "{what} {} di {}: {}",
+                                "{what} {} of {}: {}",
+                                k + 1,
+                                channels.len(),
+                                channels[k]
+                            )
+                        );
                         last.set(k);
                     }
                 }
                 DONE => ml.quit(),
                 FAILED_RATE => {
-                    err.set(Some(format!(
+                    err.set(Some(t!(
                         "il grafo è passato da {fs} a {} Hz: rifai la misura",
+                        "the graph went from {fs} to {} Hz: redo the measurement",
                         sh.rate.load(Ordering::Relaxed)
                     )));
                     ml.quit();
                 }
                 _ => {
-                    err.set(Some("collegamento perso durante la misura".into()));
+                    err.set(Some(
+                        tr!(
+                            "collegamento perso durante la misura",
+                            "link lost during the measurement"
+                        )
+                        .into(),
+                    ));
                     ml.quit();
                 }
             }
@@ -722,8 +851,9 @@ impl Session {
             // valore in vigore alla partenza (o il primo arrivato, se è arrivato dopo)
             let base = s.saturating_sub(1);
             if h.len() > base + 1 {
-                return Err(format!(
+                return Err(t!(
                     "il volume di {name} è cambiato durante la misura ({} → {}): rifai il punto",
+                    "the volume of {name} changed during the measurement ({} → {}): redo the point",
                     h[base].describe(),
                     h[h.len() - 1].describe()
                 ));
@@ -737,16 +867,23 @@ impl Session {
 /// Resoconto di un punto misurato (`channels`: nomi dei canali nell'ordine degli sweep).
 pub(crate) fn report(channels: &[String], m: &PointMeas, glitches: u32) {
     let noise = if m.noise_dbfs < -200.0 {
-        "silenzio digitale".to_string()
+        tr!("silenzio digitale", "digital silence").to_string()
     } else {
         format!("{:.1} dBFS", m.noise_dbfs)
     };
-    eprintln!("registrazione: picco {:.1} dBFS, rumore di fondo {noise}", m.peak_dbfs);
+    eprintln!(
+        "{}",
+        t!(
+            "registrazione: picco {:.1} dBFS, rumore di fondo {noise}",
+            "recording: peak {:.1} dBFS, background noise {noise}",
+            m.peak_dbfs
+        )
+    );
     let g = grid();
     for (k, c) in m.channels.iter().enumerate() {
         let ch = &channels[k];
         let Some(arr) = c.arrival else {
-            eprintln!("{ch}: nessun segnale");
+            eprintln!("{}", t!("{ch}: nessun segnale", "{ch}: no signal"));
             continue;
         };
         let band = |lo: f64, hi: f64| {
@@ -759,10 +896,14 @@ pub(crate) fn report(channels: &[String], m: &PointMeas, glitches: u32) {
             v.iter().sum::<f64>() / v.len().max(1) as f64
         };
         eprintln!(
-            "{ch}: arrivo {:.2} ms, segnale/rumore {:.0} dB, livello 500–2000 Hz {:.1} dB",
-            arr * 1000.0,
-            c.snr,
-            band(500.0, 2000.0)
+            "{}",
+            t!(
+                "{ch}: arrivo {:.2} ms, segnale/rumore {:.0} dB, livello 500–2000 Hz {:.1} dB",
+                "{ch}: arrival {:.2} ms, signal/noise {:.0} dB, level 500–2000 Hz {:.1} dB",
+                arr * 1000.0,
+                c.snr,
+                band(500.0, 2000.0)
+            )
         );
         if let Some(l) = snr_line(c, m.raw[k].lf_window) {
             eprintln!("  {l}");
@@ -778,31 +919,49 @@ pub(crate) fn report(channels: &[String], m: &PointMeas, glitches: u32) {
         for &(k, ak) in &valid[1..] {
             let d = (ak - a0) * 1000.0;
             eprintln!(
-                "  {} rispetto a {}: {d:+.2} ms ({:+.1} cm)",
-                channels[k],
-                channels[k0],
-                d * 34.3
+                "{}",
+                t!(
+                    "  {} rispetto a {}: {d:+.2} ms ({:+.1} cm)",
+                    "  {} relative to {}: {d:+.2} ms ({:+.1} cm)",
+                    channels[k],
+                    channels[k0],
+                    d * 34.3
+                )
             );
         }
     }
     if glitches > 0 {
-        eprintln!("attenzione: {glitches} salti del grafo durante la misura (cicli persi): meglio rifarla");
+        eprintln!(
+            "{}",
+            t!(
+                "attenzione: {glitches} salti del grafo durante la misura (cicli persi): meglio rifarla",
+                "warning: {glitches} graph skips during the measurement (lost cycles): better to redo it"
+            )
+        );
     }
     for w in &m.warnings {
         eprintln!(
-            "attenzione: {}",
-            match w {
-                MeasWarning::Clipped { samples } =>
-                    format!("microfono saturato ({samples} campioni sopra 0,98): abbassa il livello"),
-                MeasWarning::WeakSignal { index, snr } => format!(
-                    "{}: segnale debole ({snr:.0} dB): alza il livello o avvicina il microfono",
-                    channels[*index]
-                ),
-                MeasWarning::NoSignal { index } => format!(
-                    "{}: nessun suono della cassa nella registrazione (spenta? microfono giusto?)",
-                    channels[*index]
-                ),
-            }
+            "{}",
+            t!(
+                "attenzione: {}",
+                "warning: {}",
+                match w {
+                    MeasWarning::Clipped { samples } => t!(
+                        "microfono saturato ({samples} campioni sopra 0,98): abbassa il livello",
+                        "microphone clipped ({samples} samples above 0.98): lower the level"
+                    ),
+                    MeasWarning::WeakSignal { index, snr } => t!(
+                        "{}: segnale debole ({snr:.0} dB): alza il livello o avvicina il microfono",
+                        "{}: weak signal ({snr:.0} dB): raise the level or move the microphone closer",
+                        channels[*index]
+                    ),
+                    MeasWarning::NoSignal { index } => t!(
+                        "{}: nessun suono della cassa nella registrazione (spenta? microfono giusto?)",
+                        "{}: no sound from the speaker in the recording (switched off? right microphone?)",
+                        channels[*index]
+                    ),
+                }
+            )
         );
     }
 }
@@ -854,10 +1013,11 @@ fn snr_line(c: &ChannelMeas, lf_window: f64) -> Option<String> {
         String::new()
     } else {
         let z: Vec<String> = low.iter().map(|(a, b)| format!("{a:.0}–{b:.0} Hz")).collect();
-        format!("; sotto 20 dB: {}", z.join(", "))
+        t!("; sotto 20 dB: {}", "; below 20 dB: {}", z.join(", "))
     };
-    Some(format!(
+    Some(t!(
         "finestra nei bassi {:.2} s; S/R minimo 30–200 Hz {}, 200 Hz–16 kHz {}{low}",
+        "bass window {:.2} s; minimum SNR 30–200 Hz {}, 200 Hz–16 kHz {}{low}",
         lf_window,
         min_in(30.0, 200.0),
         min_in(200.0, 16000.0)
@@ -911,13 +1071,20 @@ pub(crate) fn write_point(dir: &str, pf: &PointFile) -> Result<(), String> {
 /// REW, righe di commento con `*`).
 fn response_text(out: &str, ch: &str, level: f64, c: &ChannelMeas) -> String {
     let mut t = String::new();
-    t.push_str("* Misura di ACT – Audio Calibration Toolkit\n");
-    t.push_str(&format!(
+    t.push_str(tr!(
+        "* Misura di ACT – Audio Calibration Toolkit\n",
+        "* Measured with ACT – Audio Calibration Toolkit\n"
+    ));
+    t.push_str(&t!(
         "* Uscita {out} canale {ch}, sweep a {level:.1} dBFS; arrivo {} ms; segnale/rumore {:.1} dB\n",
+        "* Output {out} channel {ch}, sweep at {level:.1} dBFS; arrival {} ms; signal/noise {:.1} dB\n",
         c.arrival.map_or("—".into(), |x| format!("{:.3}", x * 1000.0)),
         c.snr
     ));
-    t.push_str("* La fase è riferita all'inizio della finestra comune ai canali.\n");
+    t.push_str(tr!(
+        "* La fase è riferita all'inizio della finestra comune ai canali.\n",
+        "* The phase refers to the start of the window shared by the channels.\n"
+    ));
     t.push_str("* Freq(Hz) SPL(dB) Phase(degrees)\n");
     for (j, f) in grid().iter().enumerate() {
         let ph = c.im[j].atan2(c.re[j]).to_degrees();
