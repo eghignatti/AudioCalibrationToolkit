@@ -2,7 +2,7 @@
 # Dal repo pubblico: makepkg -si
 # Da una copia locale: ACT_REPO=file:///percorso ACT_REF=branch=main makepkg -si
 pkgname=audio-calibration-toolkit
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Measures and corrects speakers and headphones on PipeWire, with real-time processing"
 arch=(x86_64)
