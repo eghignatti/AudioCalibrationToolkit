@@ -155,11 +155,23 @@ tries again by itself every 2 seconds.
 
 ## External DSP
 
-A tab for the DSP of the sub connected by USB (for now the t.racks DSP 4x4 Mini and Mini Pro). It shows the active
-preset, the saved presets, and for each output the summed inputs, gain, delay, polarity, high-pass and low-pass,
-PEQ and compressor, plus the levels in real time. The tab only reads; to change the DSP there is the command line
-(below). While the tab is open the DSP is taken by ACT; move to another tab and it is free again for the
-manufacturer's program.
+A tab to control the DSP of the sub connected by USB (for now the t.racks DSP 4x4 Mini and Mini Pro).
+- **Strips:** for the 4 inputs and 4 outputs, real-time level, gain, mute (M) and polarity (Ø). The name at the top
+  chooses the channel shown below.
+- **Chosen output:** name, summed inputs, delay, high-pass and low-pass, 7-band PEQ (in the table or by dragging the
+  points in the graph), compressor and limiter. For an input: name and gate.
+- **Linked with:** linked channels share the same settings (except name and summed inputs); a channel you link takes those of the channel shown, gain
+  included (it asks first).
+- **Presets:** the drop-down loads a preset of the DSP, «Save to the DSP…» saves what you hear. Without saving, the
+  changes last until a preset is loaded.
+- **Going back:** «Undo» takes back the last change, «As it was» all of them. Before the first change ACT saves the
+  state in `~/.config/audio-calibration-toolkit/dsp/prima-….json` (it keeps the last 20): take it back with
+  «From file…».
+
+You hear the changes at once; gains rise in steps of 1 dB. When you stop, ACT reads the DSP back and checks. The curve
+in the graph is an estimate, because the manufacturer does not document its filters. Mute does not
+show in the meters. While the tab is open the DSP is taken by ACT; move to another
+tab and it is free again for the manufacturer's program.
 
 Once only, it needs a udev rule that gives the user of the session access to the DSP (then reconnect the DSP). The
 Arch package installs it; in Flatpak you also need
@@ -170,14 +182,14 @@ echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0168", ATTRS{idProduct}=="0821", TA
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --action=change
 ```
 
-From a terminal: `act-engine dsp [--json FILE] [--levels SECONDS]`. Writes are only available there for now (see
+From a terminal: `act-engine dsp [--json FILE] [--levels SECONDS]`. To change it (see
 `act-engine dsp --help`):
 - `--out N` with `--delay-ms`/`--delay-samples`, `--gain DB`, `--lpf HZ:SLOPE|off`, `--hpf HZ:SLOPE|off`,
   `--polarity normal|inverted`: changes output N, reads it back and checks. For two linked outputs set the first
   one (the DSP updates the other). A higher gain on an output that is playing needs `--allow-louder`.
 - `--backup SLOT NAME`: saves the active configuration to a free user preset (U01–U30; one already in use only
   with `--overwrite`; never the factory preset). That preset becomes the active one.
-- `--restore FILE`: puts back delays, gains, filters and polarity of all outputs as in the state saved with
+- `--restore FILE`: puts everything back (inputs, outputs, PEQ, matrix, links, names) as in the state saved with
   `--json`, and checks that the configuration is identical.
 - `ACT_DSP_DEBUG=1` prints the frames sent and received.
 

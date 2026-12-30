@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "act-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "act-core",
  "act-dsp",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "act-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hound",
  "realfft",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "act-dsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "act-core",
  "realfft",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "act-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "act-core",
  "act-dsp",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "act-extdsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "act-core",
  "libc",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "act-session"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "act-core",
  "act-dsp",

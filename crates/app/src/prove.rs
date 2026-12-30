@@ -72,6 +72,20 @@ impl Mouse {
             return;
         }
         let (pos, act) = self.steps[(self.frame / STEP_FRAMES) as usize].clone();
+        if act == "fondo" {
+            // rotella fino in fondo alla pagina
+            match self.frame % STEP_FRAMES {
+                0 => raw.events.push(egui::Event::PointerMoved(pos)),
+                10 => raw.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -5000.0),
+                    modifiers: Default::default(),
+                }),
+                _ => {}
+            }
+            self.frame += 1;
+            return;
+        }
         let button = if act == "destro" {
             egui::PointerButton::Secondary
         } else {
@@ -86,8 +100,9 @@ impl Mouse {
             })
         };
         match self.frame % STEP_FRAMES {
-            10 if !act.is_empty() => press(true),
-            12 if !act.is_empty() => press(false),
+            // «giu» e «su» separati: in mezzo il mouse trascina
+            10 if !act.is_empty() && act != "su" => press(true),
+            12 if !act.is_empty() && act != "giu" => press(false),
             14 if act == "doppio" => press(true),
             16 if act == "doppio" => press(false),
             0 => raw.events.push(egui::Event::PointerMoved(pos)),

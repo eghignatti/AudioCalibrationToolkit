@@ -81,6 +81,7 @@ atomico, perché l'engine rilegge il profilo appena cambia.
 | `ACT_CONFIG`, `ACT_WORK`, `ACT_RUN` | altre cartelle per configurazione, copie di lavoro, stato del servizio |
 | `ACT_ENGINE` | percorso di `act-engine` per la finestra |
 | `ACT_DEBUG=1` | `act-engine` stampa porte e proprietà viste |
+| `ACT_DSP_FINTO=stato.json` | al posto del DSP vero ne usa uno simulato, che parte dallo stato salvato con `act-engine dsp --json` |
 | `ACT_DSP_DEBUG=1` | stampa le trame scambiate con il DSP esterno |
 | `ACT_SHOT=file.ppm` | la finestra fa quello che dicono le altre `ACT_SHOT_*`, salva una schermata e si chiude (`app/src/prove.rs`) |
 | `ACT_LANG` | `it` o `en`: lingua dei messaggi; senza, quella del sistema (`core/src/lingua.rs`) |
@@ -91,4 +92,9 @@ atomico, perché l'engine rilegge il profilo appena cambia.
 `extdsp` parla con il DSP via hidraw. Il protocollo non è documentato dal produttore: viene da due progetti liberi
 citati in `extdsp/src/lib.rs`. I comandi possibili sono solo quelli degli elenchi chiusi `Read` e `Write`: PIN di
 blocco, preset di fabbrica, ripristino e riavvio **non vanno aggiunti**, possono rendere inutilizzabile
-l'apparecchio. Dopo ogni scrittura la configurazione si rilegge e si confronta.
+l'apparecchio.
+
+Per cambiare qualcosa si prepara la `Config` voluta: `edit.rs` trova le scritture che servono (prima i collegamenti, poi
+ciò che abbassa il volume, i guadagni in su a passi), `Device::apply` le manda, `Device::verify` rilegge e confronta.
+La scheda (`app/src/extdsp.rs`, comandi in `extdsp/canali.rs`) manda ogni modifica e verifica quando ci si ferma.
+`finto.rs` è il DSP simulato delle prove.

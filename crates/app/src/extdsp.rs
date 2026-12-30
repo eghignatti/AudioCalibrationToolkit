@@ -1,16 +1,19 @@
-//! Scheda «DSP esterno»: stato del DSP del sub (the t.racks DSP 4x4 Mini / Mini Pro via USB) e
-//! livelli in tempo reale. La scheda legge soltanto (le scritture sono in `act-engine dsp`).
+//! Scheda «DSP esterno»: comando del DSP del sub (the t.racks DSP 4x4 Mini / Mini Pro via USB).
 //!
 //! Il DSP si apre in un thread solo mentre la scheda è visibile e si chiude appena la si lascia,
-//! così resta libero per il programma del produttore.
+//! così resta libero per il programma del produttore. La finestra modifica una copia della
+//! configurazione (`want`) e la manda al thread, che scrive solo le differenze e, quando le modifiche si
+//! fermano, rilegge e controlla. Prima della prima modifica lo stato si salva in un file.
+
+mod canali;
 
 use crate::stile::{self, Aiuto};
 use act_core::lingua::Testo;
 use act_core::{t, tr};
-use act_extdsp::proto::{LEVEL_CLIP, level_db};
-use act_extdsp::{Levels, State, Xover};
+use act_extdsp::{Config, Device, Levels, Link, State};
 use eframe::egui;
-use egui::{Color32, RichText};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -20,23 +23,45 @@ const UDEV_CMD: &str = "echo 'SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"0168\", 
 
 /// Intervallo fra due letture dei livelli (come il programma del produttore).
 const POLL: Duration = Duration::from_millis(150);
-/// Scala dei misuratori (dB del programma del produttore).
-const METER_LO: f64 = -60.0;
-const METER_HI: f64 = 12.0;
+/// Quiete dopo l'ultima modifica prima di rileggere e controllare.
+const SETTLE: Duration = Duration::from_millis(400);
+/// Modifiche più vicine di così sono un passo solo di «Annulla» (un cursore trascinato).
+const ONE_STEP: Duration = Duration::from_millis(700);
+const MAX_UNDO: usize = 100;
+/// Copie automatiche che si tengono.
+const MAX_COPIES: usize = 20;
 
 const ABOUT: Testo = Testo(
-    "the t.racks DSP 4x4 Mini / Mini Pro via USB\nPer ora ACT lo legge soltanto: non cambia niente. Mentre questa \
-     scheda è aperta il DSP è occupato da ACT: per usare il programma del produttore passa a un'altra scheda.",
-    "the t.racks DSP 4x4 Mini / Mini Pro via USB\nFor now ACT only reads it: it changes nothing. While this tab is \
-     open the DSP is in use by ACT: to use the manufacturer's program, switch to another tab.",
+    "the t.racks DSP 4x4 Mini / Mini Pro via USB\nLe modifiche si sentono subito, ma restano nel DSP solo se le salvi \
+     in un preset. Mentre questa scheda è aperta il DSP è occupato da ACT: per usare il programma del produttore passa \
+     a un'altra scheda.",
+    "the t.racks DSP 4x4 Mini / Mini Pro via USB\nYou hear the changes at once, but they stay in the DSP only if you \
+     save them to a preset. While this tab is open the DSP is in use by ACT: to use the manufacturer's program, switch \
+     to another tab.",
 );
 
 enum Cmd {
     Reread,
+    /// Porta il DSP a questa configurazione (col numero della modifica).
+    Set(u64, Box<Config>),
+    Load(u8),
+    Store(u8, String),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Why {
+    Read,
+    Loaded,
+    Stored,
 }
 
 enum Msg {
-    State(Box<State>),
+    /// Stato riletto, e l'ultima modifica che comprende.
+    State(u64, Why, Box<State>),
+    /// Configurazione riletta dopo la modifica; il testo c'è se qualcosa non è andato.
+    Checked(u64, Box<Config>, Option<String>),
+    /// Un'operazione rifiutata: il DSP è rimasto com'era.
+    Refused(String),
     Levels(Levels),
     /// Testo, e se manca il permesso sul dispositivo.
     Error(String, bool),
@@ -50,7 +75,7 @@ struct Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        // chiudere il canale ferma il thread, che chiude il DSP
+        // chiudere il canale ferma il thread (dopo i comandi già in coda), che chiude il DSP
         let (tx, _) = channel();
         self.tx = tx;
         if let Some(h) = self.handle.take() {
@@ -66,76 +91,233 @@ fn failure(e: &act_extdsp::Error) -> Msg {
     Msg::Error(e.to_string(), denied)
 }
 
-fn run(ctx: egui::Context, rx: Receiver<Cmd>, tx: Sender<Msg>) {
-    let mut dev = match act_extdsp::open() {
-        Ok(d) => d,
-        Err(e) => {
-            let _ = tx.send(failure(&e));
-            ctx.request_repaint();
-            return;
-        }
-    };
-    loop {
-        match dev.state() {
-            Ok(s) => {
-                let _ = tx.send(Msg::State(Box::new(s)));
-            }
-            Err(e) => {
-                let _ = tx.send(failure(&e));
-                ctx.request_repaint();
-                return;
-            }
-        }
+/// Il thread del DSP.
+fn run(ctx: egui::Context, rx: Receiver<Cmd>, tx: Sender<Msg>, gen0: u64) {
+    let end = act_extdsp::open().and_then(|mut d| serve(&ctx, &mut d, &rx, &tx, gen0));
+    if let Err(e) = end {
+        let _ = tx.send(failure(&e));
         ctx.request_repaint();
-        loop {
-            match rx.recv_timeout(POLL) {
-                Ok(Cmd::Reread) => break,
-                Err(RecvTimeoutError::Disconnected) => return,
+    }
+}
+
+fn serve<L: Link>(
+    ctx: &egui::Context,
+    d: &mut Device<L>,
+    rx: &Receiver<Cmd>,
+    tx: &Sender<Msg>,
+    mut done: u64,
+) -> Result<(), act_extdsp::Error> {
+    let send = |m: Msg| {
+        let _ = tx.send(m);
+        ctx.request_repaint();
+    };
+    let st = d.state()?;
+    // ciò che il DSP ha ora, per quanto se ne sa
+    let mut cur = st.config.clone();
+    send(Msg::State(done, Why::Read, Box::new(st)));
+    let mut check: Option<Instant> = None;
+    let mut last_levels = Instant::now();
+    let mut queue: VecDeque<Cmd> = VecDeque::new();
+    loop {
+        if queue.is_empty() {
+            match rx.recv_timeout(POLL.saturating_sub(last_levels.elapsed())) {
+                Ok(c) => queue.push_back(c),
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            match dev.levels() {
-                Ok(l) => {
-                    if tx.send(Msg::Levels(l)).is_err() {
-                        return;
+        }
+        queue.extend(rx.try_iter());
+        match queue.pop_front() {
+            // di più modifiche in fila conta l'ultima
+            Some(Cmd::Set(..)) if matches!(queue.front(), Some(Cmd::Set(..))) => continue,
+            Some(Cmd::Set(n, want)) => {
+                done = n;
+                match d.apply(&cur, &want) {
+                    Ok(()) => {
+                        cur = *want;
+                        check = Some(Instant::now());
+                    }
+                    Err(e) => {
+                        // si riparte da ciò che il DSP ha davvero
+                        let (real, _) = d.config()?;
+                        cur = real;
+                        check = None;
+                        send(Msg::Checked(done, Box::new(cur.clone()), Some(e.to_string())));
                     }
                 }
-                Err(e) => {
-                    let _ = tx.send(failure(&e));
-                    ctx.request_repaint();
-                    return;
-                }
             }
-            ctx.request_repaint();
+            Some(c) => {
+                let (r, why) = match &c {
+                    Cmd::Load(n) => (d.load_preset(*n), Why::Loaded),
+                    Cmd::Store(n, name) => (d.store_preset(*n, name, true), Why::Stored),
+                    _ => (Ok(()), Why::Read),
+                };
+                if let Err(e) = r {
+                    send(Msg::Refused(e.to_string()));
+                }
+                let st = d.state()?;
+                cur = st.config.clone();
+                check = None;
+                send(Msg::State(done, why, Box::new(st)));
+            }
+            None => {}
+        }
+        if check.is_some_and(|t| t.elapsed() >= SETTLE) {
+            check = None;
+            let (real, err) = match d.verify(&cur) {
+                Ok(c) => (c, None),
+                Err(e) => {
+                    let (real, _) = d.config()?;
+                    (real, Some(e.to_string()))
+                }
+            };
+            cur = real;
+            send(Msg::Checked(done, Box::new(cur.clone()), err));
+        }
+        if last_levels.elapsed() >= POLL {
+            last_levels = Instant::now();
+            send(Msg::Levels(d.levels()?));
         }
     }
 }
 
-#[derive(Default)]
+/// Domanda aperta nella scheda.
+pub enum Ask {
+    /// Collegare `other` a `ch`.
+    Link {
+        ch: usize,
+        other: usize,
+    },
+    /// Caricare un preset con modifiche non salvate.
+    Load(u8),
+    Store {
+        slot: u8,
+        name: String,
+    },
+}
+
 pub struct Panel {
     worker: Option<Worker>,
     pub state: Option<State>,
+    /// Configurazione mostrata: quella chiesta al DSP.
+    want: Option<Config>,
+    /// Com'era all'apertura (o dopo aver caricato un preset).
+    initial: Option<Config>,
+    undo: Vec<Config>,
+    last_edit: Option<Instant>,
+    /// Numero dell'ultima modifica, e dell'ultima controllata nel DSP.
+    edits: u64,
+    checked: u64,
+    /// Com'era all'ultima apertura o all'ultimo preset caricato o salvato.
+    saved: Option<Config>,
+    /// Modifiche non salvate in un preset.
+    dirty: bool,
+    /// Copia automatica già fatta per questa apertura.
+    copied: bool,
+    /// In attesa di una lettura completa: niente modifiche.
+    busy: bool,
+    note: Option<String>,
+    ask: Option<Ask>,
+    picking: Option<(bool, Receiver<Option<PathBuf>>)>,
+    /// Copia su file da fare appena arriva la prossima lettura.
+    to_save: Option<PathBuf>,
     levels: Option<Levels>,
-    /// Picchi trattenuti per i misuratori (dB, istante).
-    peaks: [(f64, Option<Instant>); 8],
+    meters: [canali::Meter; 8],
+    /// Canale mostrato sotto (0–3 ingressi, 4–7 uscite) e banda PEQ scelta.
+    sel: usize,
+    band: usize,
     error: Option<(String, bool)>,
     /// Il thread è finito (con errore): si riparte solo con «Riprova».
     stopped: bool,
-    show_all: bool,
-    last_state: Option<Instant>,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Panel {
+            worker: None,
+            state: None,
+            want: None,
+            initial: None,
+            undo: Vec::new(),
+            last_edit: None,
+            edits: 0,
+            checked: 0,
+            saved: None,
+            dirty: false,
+            copied: false,
+            busy: false,
+            note: None,
+            ask: None,
+            picking: None,
+            to_save: None,
+            levels: None,
+            meters: Default::default(),
+            sel: 4,
+            band: 0,
+            error: None,
+            stopped: false,
+        }
+    }
+}
+
+/// Cartella delle copie automatiche.
+fn copies_dir() -> PathBuf {
+    act_session::paths::config_dir().join("dsp")
+}
+
+/// Salva lo stato prima delle modifiche, e toglie le copie più vecchie.
+fn save_copy(st: &State) -> Result<(), String> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let dir = copies_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    save_state(st, &dir.join(format!("prima-{secs}.json")))?;
+    let mut old: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("prima-")))
+        .collect();
+    old.sort();
+    for p in old.iter().rev().skip(MAX_COPIES) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(())
+}
+
+fn save_state(st: &State, file: &Path) -> Result<(), String> {
+    let txt = serde_json::to_string_pretty(&st.to_json()).map_err(|e| e.to_string())?;
+    act_session::files::write_atomic(file, txt + "\n")
+}
+
+fn read_state(file: &Path) -> Result<State, String> {
+    let bad = |e: String| format!("{}: {e}", file.display());
+    let txt = std::fs::read_to_string(file).map_err(|e| bad(e.to_string()))?;
+    let v = serde_json::from_str(&txt).map_err(|e| bad(e.to_string()))?;
+    State::from_json(&v).map_err(bad)
 }
 
 impl Panel {
     fn start(&mut self, ctx: &egui::Context) {
         let (tx, rx_cmd) = channel();
         let (tx_msg, rx) = channel();
-        let c = ctx.clone();
+        let (c, n) = (ctx.clone(), self.edits);
         let handle = std::thread::Builder::new()
             .name("dsp-esterno".into())
-            .spawn(move || run(c, rx_cmd, tx_msg))
+            .spawn(move || run(c, rx_cmd, tx_msg, n))
             .ok();
         self.worker = Some(Worker { tx, rx, handle });
         self.error = None;
         self.stopped = false;
+        self.busy = true;
+    }
+
+    fn send(&self, c: Cmd) {
+        if let Some(w) = &self.worker {
+            let _ = w.tx.send(c);
+        }
     }
 
     /// Da chiamare a ogni fotogramma: apre il DSP se la scheda è visibile, lo chiude se no.
@@ -143,42 +325,116 @@ impl Panel {
         if !visible {
             self.worker = None;
             self.stopped = false;
+            self.ask = None;
             return;
         }
         if self.worker.is_none() && !self.stopped {
             self.start(ctx);
         }
-        let mut ended = false;
-        if let Some(w) = &self.worker {
-            while let Ok(m) = w.rx.try_recv() {
-                match m {
-                    Msg::State(s) => {
-                        self.state = Some(*s);
-                        self.last_state = Some(Instant::now());
+        let msgs: Vec<Msg> = self.worker.iter().flat_map(|w| w.rx.try_iter()).collect();
+        for m in msgs {
+            self.receive(m);
+        }
+        self.picked();
+    }
+
+    fn receive(&mut self, m: Msg) {
+        match m {
+            Msg::State(n, why, s) => {
+                self.busy = false;
+                if n == self.edits {
+                    let c = &s.config;
+                    // il nome della configurazione cambia salvandola: non è una regolazione
+                    for x in [&mut self.want, &mut self.initial, &mut self.saved]
+                        .into_iter()
+                        .flatten()
+                        .chain(&mut self.undo)
+                    {
+                        x.name.clone_from(&c.name);
                     }
-                    Msg::Levels(l) => self.levels = Some(l),
-                    Msg::Error(e, denied) => {
-                        self.error = Some((e, denied));
-                        self.levels = None;
-                        ended = true;
+                    // stessa configurazione di prima: «Annulla» vale ancora
+                    if why == Why::Loaded || self.want.as_ref() != Some(c) {
+                        self.want = Some(c.clone());
+                        self.initial = Some(c.clone());
+                        self.saved = Some(c.clone());
+                        self.undo.clear();
+                        self.copied = false;
+                        self.dirty = false;
                     }
+                    if why == Why::Stored && self.note.is_none() {
+                        self.saved = Some(c.clone());
+                        self.dirty = false;
+                    }
+                    self.checked = n;
+                }
+                if let Some(f) = self.to_save.take() {
+                    self.note = save_state(&s, &f).err();
+                }
+                self.state = Some(*s);
+            }
+            Msg::Checked(n, c, err) => {
+                if n == self.edits {
+                    self.checked = n;
+                    self.want = Some(*c);
+                }
+                if err.is_some() {
+                    self.note = err;
                 }
             }
-        }
-        if ended {
-            self.worker = None;
-            self.stopped = true;
+            Msg::Refused(e) => self.note = Some(e),
+            Msg::Levels(l) => self.levels = Some(l),
+            Msg::Error(e, denied) => {
+                self.error = Some((e, denied));
+                self.levels = None;
+                self.worker = None;
+                self.stopped = true;
+                self.busy = false;
+                self.ask = None;
+            }
         }
     }
 
-    /// Ancora in attesa della prima lettura (per le schermate di prova).
+    /// Nuova configurazione da mandare al DSP.
+    fn commit(&mut self, mut new: Config, step: bool) {
+        let Some(old) = self.want.clone() else { return };
+        new.sync_links();
+        if new == old {
+            return;
+        }
+        if !self.copied {
+            // lo stato riletto all'apertura è quello di prima delle modifiche
+            if let Some(Err(e)) = self.state.as_ref().map(save_copy) {
+                self.note = Some(t!("copia di sicurezza non salvata: {e}", "safety copy not saved: {e}"));
+            }
+            self.copied = true;
+        }
+        if step || self.last_edit.is_none_or(|t| t.elapsed() > ONE_STEP) {
+            self.undo.push(old);
+            if self.undo.len() > MAX_UNDO {
+                self.undo.remove(0);
+            }
+        }
+        self.last_edit = Some(Instant::now());
+        self.push(new);
+    }
+
+    fn push(&mut self, new: Config) {
+        self.edits += 1;
+        self.dirty = self.saved.as_ref() != Some(&new);
+        self.send(Cmd::Set(self.edits, Box::new(new.clone())));
+        self.want = Some(new);
+    }
+
+    /// Ancora in attesa della prima lettura o di un controllo (per le schermate di prova).
     pub fn loading(&self) -> bool {
-        self.worker.is_some() && (self.state.is_none() || self.levels.is_none()) && self.error.is_none()
+        self.worker.is_some()
+            && (self.want.is_none() || self.levels.is_none() || self.checked != self.edits)
+            && self.error.is_none()
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            stile::sezione(ui, tr!("DSP esterno del sub", "External subwoofer DSP"), ABOUT.s());
+            stile::sezione(ui, tr!("DSP esterno", "External DSP"), ABOUT.s());
             if self.stopped {
                 if ui
                     .button(tr!("Riprova", "Retry"))
@@ -190,7 +446,7 @@ impl Panel {
                 }
             } else if stile::icona(
                 ui,
-                self.worker.is_some(),
+                self.worker.is_some() && !self.busy,
                 "⟲",
                 tr!(
                     "Rileggi\nLegge di nuovo tutta la configurazione del DSP",
@@ -199,19 +455,34 @@ impl Panel {
             )
             .clicked()
             {
-                if let Some(w) = &self.worker {
-                    let _ = w.tx.send(Cmd::Reread);
-                }
+                self.busy = true;
+                self.send(Cmd::Reread);
             }
-            if self.worker.is_some() && self.state.is_none() {
+            if self.busy {
                 ui.spinner();
-                ui.label(stile::tenue(tr!("lettura del DSP…", "reading the DSP…")));
-            } else if let (Some(t), false) = (self.last_state, self.stopped) {
-                ui.label(stile::tenue(t!(
-                    "letto {:.0} s fa",
-                    "read {:.0} s ago",
-                    t.elapsed().as_secs_f64()
-                )));
+                ui.label(stile::tenue(if self.state.is_none() {
+                    tr!("lettura del DSP…", "reading the DSP…")
+                } else {
+                    tr!("il DSP lavora…", "the DSP is working…")
+                }));
+            } else if self.want.is_some() && !self.stopped {
+                let (text, help) = if self.checked != self.edits {
+                    (tr!("scrivo…", "writing…"), "")
+                } else if self.dirty {
+                    (
+                        tr!("modifiche non salvate in un preset", "changes not saved to a preset"),
+                        tr!(
+                            "Il DSP le ha già e suona così, ma caricando un preset si perdono",
+                            "The DSP already has them and plays this way, but loading a preset loses them"
+                        ),
+                    )
+                } else {
+                    ("", "")
+                };
+                let r = ui.label(stile::tenue(text));
+                if !help.is_empty() {
+                    r.aiuto(help);
+                }
             }
         });
         if let Some((e, denied)) = &self.error {
@@ -239,258 +510,343 @@ impl Panel {
                 );
             }
         }
-        let Some(st) = &self.state else { return };
-        let c = &st.config;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!("Preset {}", st.active_name()));
-            ui.label(stile::tenue(t!(
-                "configurazione «{}» · {} · salvati: {}",
-                "configuration «{}» · {} · saved: {}",
-                c.name,
-                st.firmware,
-                st.used_presets().join(", ")
-            )));
-        });
-        gap(ui);
-
-        // livelli
-        stile::sezione(
-            ui,
-            tr!("Livelli", "Levels"),
-            tr!(
-                "Livelli in tempo reale\nIn dB come nel programma del produttore: 0 ≈ 0 dBu, «Clip» da +11. Le \
-                 uscite sono dopo filtri, PEQ e guadagno.",
-                "Levels in real time\nIn dB as in the manufacturer's program: 0 ≈ 0 dBu, «Clip» from +11. The \
-                 outputs are after filters, PEQ and gain."
-            ),
-        );
-        let lv = self.levels.unwrap_or_default();
-        let vals: Vec<u32> = lv.inputs.iter().chain(lv.outputs.iter()).copied().collect();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 40.0;
-            for (id, group) in [("dsp_livelli_in", 0..4), ("dsp_livelli_out", 4..vals.len())] {
-                egui::Grid::new(id).num_columns(3).spacing([10.0, 4.0]).show(ui, |ui| {
-                    for k in group {
-                        let v = vals[k];
-                        let name = if k < 4 {
-                            t!("ingresso {}", "input {}", ["A", "B", "C", "D"][k])
-                        } else {
-                            t!("uscita {}", "output {}", k - 3)
-                        };
-                        ui.label(RichText::new(name).weak());
-                        let db = if v == 0 { METER_LO } else { level_db(v).max(METER_LO) };
-                        let (pk, t) = &mut self.peaks[k];
-                        if t.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) || db > *pk {
-                            *pk = db;
-                            *t = Some(Instant::now());
-                        }
-                        meter(ui, db, *pk, v >= LEVEL_CLIP, k >= 4 && lv.limiting >> (k - 4) & 1 == 1);
-                        // larghezza fissa: i numeri che cambiano non spostano le colonne
-                        ui.allocate_ui(egui::vec2(64.0, 18.0), |ui| {
-                            ui.set_width(64.0);
-                            ui.label(if v == 0 {
-                                "–".to_string()
-                            } else {
-                                format!("{:+.1} dB", level_db(v))
-                            });
-                        });
-                        ui.end_row();
-                    }
-                });
-            }
-        });
-        gap(ui);
-
-        // uscite
-        ui.horizontal(|ui| {
-            stile::sezione(ui, tr!("Uscite", "Outputs"), "");
-            ui.checkbox(&mut self.show_all, tr!("anche senza ingressi", "also without inputs"))
-                .aiuto(tr!(
-                    "Mostra anche le uscite a cui non arriva nessun ingresso",
-                    "Also show the outputs that no input reaches"
-                ));
-        });
-        let xo = |x: &Xover| {
-            if x.active() {
-                format!("{:.1} Hz {}", x.hz(), x.slope.name())
-            } else {
-                tr!("escluso", "off").into()
-            }
-        };
-        egui::ScrollArea::horizontal().id_salt("dsp_uscite").show(ui, |ui| {
-            egui::Grid::new("dsp_uscite")
-                .num_columns(8)
-                .min_row_height(20.0)
-                .spacing([24.0, 4.0])
-                .show(ui, |ui| {
-                    for h in [
-                        tr!("Uscita", "Output"),
-                        tr!("Ingressi", "Inputs"),
-                        tr!("Guadagno", "Gain"),
-                        tr!("Ritardo", "Delay"),
-                        tr!("Polarità", "Polarity"),
-                        tr!("Passa-alto", "High-pass"),
-                        tr!("Passa-basso", "Low-pass"),
-                        tr!("Compressore", "Compressor"),
-                    ] {
-                        ui.label(stile::tenue(h));
-                    }
-                    ui.end_row();
-                    for (k, o) in c.outputs.iter().enumerate() {
-                        if o.sources == 0 && !self.show_all {
-                            continue;
-                        }
-                        let l = ui.label(format!("{} «{}»", k + 1, o.name));
-                        if let Some(m) = o.linked_to {
-                            l.aiuto(&t!(
-                                "Collegata all'uscita {}: segue le sue regolazioni",
-                                "Linked to output {}: follows its settings",
-                                m + 1
-                            ));
-                        }
-                        ui.label(o.sources_text());
-                        ui.label(format!("{:+.1} dB", o.gain_db()));
-                        ui.label(format!("{:.3} ms", o.delay_ms())).aiuto(&t!(
-                            "{} campioni a 48 kHz",
-                            "{} samples at 48 kHz",
-                            o.delay_samples
-                        ));
-                        ui.label(if o.invert {
-                            tr!("invertita", "inverted")
-                        } else {
-                            tr!("normale", "normal")
-                        });
-                        ui.label(xo(&o.hpf));
-                        ui.label(xo(&o.lpf));
-                        ui.label(if o.compressor_on() {
-                            t!(
-                                "acceso, soglia {:+.1} dB",
-                                "on, threshold {:+.1} dB",
-                                o.comp_threshold_db
-                            )
-                        } else {
-                            tr!("spento", "off").into()
-                        });
-                        ui.end_row();
-                    }
-                });
-        });
-        ui.add_space(6.0);
-        for (k, o) in c.outputs.iter().enumerate() {
-            if o.sources == 0 && !self.show_all {
-                continue;
-            }
-            let bands: Vec<String> = o
-                .peq
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| b.effective())
-                .map(|(j, b)| {
-                    format!(
-                        "{}: {} {:.0} Hz {:+.1} dB Q {:.2}",
-                        j + 1,
-                        b.kind.map(|t| t.name()).unwrap_or("?"),
-                        b.hz(),
-                        b.gain_db(),
-                        b.q()
-                    )
-                })
-                .collect();
-            ui.label(t!(
-                "PEQ uscita {}{}: {}",
-                "PEQ output {}{}: {}",
-                k + 1,
-                o.linked_to
-                    .map(|m| t!(" (= uscita {})", " (= output {})", m + 1))
-                    .unwrap_or_default(),
-                if bands.is_empty() {
-                    tr!("nessuna banda attiva", "no active band").into()
-                } else {
-                    bands.join(" · ")
+        if let Some(n) = self.note.clone() {
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    self.note = None;
                 }
-            ));
+                stile::riga_errore(ui, &n);
+            });
         }
-        gap(ui);
-        stile::sezione(ui, tr!("Ingressi", "Inputs"), "");
-        egui::Grid::new("dsp_ingressi")
-            .num_columns(4)
-            .min_row_height(20.0)
-            .spacing([24.0, 4.0])
-            .show(ui, |ui| {
-                for h in [
-                    tr!("Ingresso", "Input"),
-                    tr!("Guadagno", "Gain"),
-                    tr!("Polarità", "Polarity"),
-                    "Gate",
-                ] {
-                    ui.label(stile::tenue(h));
+        let live = self.worker.is_some() && !self.busy && !self.stopped;
+        ui.add_enabled_ui(live, |ui| self.toolbar(ui));
+        // dopo la barra: «Annulla» cambia la configurazione da mostrare
+        let Some(mut c) = self.want.clone() else { return };
+        ui.add_space(6.0);
+        let lv = self.levels.unwrap_or_default();
+        let levels: [u32; 8] = std::array::from_fn(|k| if k < 4 { lv.inputs[k] } else { lv.outputs[k - 4] });
+        ui.add_enabled_ui(live, |ui| {
+            canali::strips(ui, &mut c, &mut self.sel, &levels, lv.limiting, &mut self.meters);
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(4.0);
+            // ogni canale ha i suoi comandi: niente valori a metà passando da uno all'altro
+            ui.push_id(("dsp_canale", self.sel), |ui| {
+                canali::detail(ui, &mut c, self.sel, &mut self.band, &mut self.ask);
+            });
+        });
+        if live && self.want.as_ref() != Some(&c) {
+            self.commit(c, false);
+        }
+        self.dialog(ui.ctx());
+    }
+
+    /// Preset, annulla, copie su file.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let Some(st) = &self.state else { return };
+        let (active, used) = (st.active_preset, st.used_presets());
+        let text = st.active_name();
+        let about = t!(
+            "Preset del DSP\nSceglierne uno lo carica, e il suono cambia subito. Configurazione attiva: «{}», {}.",
+            "Presets of the DSP\nChoosing one loads it, and the sound changes at once. Active configuration: «{}», {}.",
+            st.config.name,
+            st.firmware
+        );
+        let mut load = None;
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("dsp_preset")
+                .width(210.0)
+                .selected_text(text)
+                .show_ui(ui, |ui| {
+                    for n in &used {
+                        let slot: u8 = n[1..3].parse().unwrap_or(0);
+                        if ui.selectable_label(slot == active, n).clicked() {
+                            load = Some(slot);
+                        }
+                    }
+                })
+                .response
+                .aiuto(&about);
+            if ui
+                .button(tr!("Salva nel DSP…", "Save to the DSP…"))
+                .aiuto(tr!(
+                    "Salva la configurazione attiva in un preset del DSP",
+                    "Saves the active configuration to a preset of the DSP"
+                ))
+                .clicked()
+            {
+                let slot = if active == 0 { self.free_slot() } else { active };
+                self.ask = Some(Ask::Store {
+                    slot,
+                    name: self.slot_name(slot),
+                });
+            }
+            ui.separator();
+            if ui
+                .add_enabled(!self.undo.is_empty(), egui::Button::new(tr!("Annulla", "Undo")))
+                .aiuto(tr!("Toglie l'ultima modifica", "Takes back the last change"))
+                .clicked()
+            {
+                if let Some(c) = self.undo.pop() {
+                    self.last_edit = None;
+                    self.push(c);
                 }
-                ui.end_row();
-                for (k, i) in c.inputs.iter().enumerate() {
-                    ui.label(format!("{} «{}»", ["A", "B", "C", "D"][k], i.name));
-                    ui.label(format!("{:+.1} dB", i.gain_db()));
-                    ui.label(if i.invert {
-                        tr!("invertita", "inverted")
-                    } else {
-                        tr!("normale", "normal")
+            }
+            let changed = self.initial.is_some() && self.initial != self.want;
+            if ui
+                .add_enabled(changed, egui::Button::new(tr!("Com'era all'inizio", "As it was")))
+                .aiuto(tr!(
+                    "Rimette tutto com'era all'apertura della scheda (o dopo l'ultimo preset caricato)",
+                    "Puts everything back as it was when the tab was opened (or after the last preset loaded)"
+                ))
+                .clicked()
+            {
+                if let Some(c) = self.initial.clone() {
+                    self.commit(c, true);
+                }
+            }
+            ui.separator();
+            let free = self.picking.is_none();
+            if ui
+                .add_enabled(free, egui::Button::new(tr!("Copia su file…", "Copy to file…")))
+                .aiuto(tr!(
+                    "Salva tutta la configurazione del DSP in un file",
+                    "Saves the whole configuration of the DSP to a file"
+                ))
+                .clicked()
+            {
+                self.pick(true);
+            }
+            if ui
+                .add_enabled(free, egui::Button::new(tr!("Da file…", "From file…")))
+                .aiuto(tr!(
+                    "Riprende la configurazione da un file\nACT ne salva una copia da solo prima della prima modifica: \
+                     sono i file «prima-…».",
+                    "Takes the configuration from a file\nACT saves a copy by itself before the first change: they are \
+                     the «prima-…» files."
+                ))
+                .clicked()
+            {
+                self.pick(false);
+            }
+        });
+        if let Some(n) = load {
+            if self.dirty {
+                self.ask = Some(Ask::Load(n));
+            } else {
+                self.load(n);
+            }
+        }
+    }
+
+    fn load(&mut self, slot: u8) {
+        self.busy = true;
+        self.note = None;
+        self.send(Cmd::Load(slot));
+    }
+
+    fn slot_empty(&self, slot: u8) -> bool {
+        self.state
+            .as_ref()
+            .and_then(|s| s.preset_names.get(slot as usize - 1))
+            .is_none_or(|n| n == "Default Preset")
+    }
+
+    fn free_slot(&self) -> u8 {
+        (1..=30).find(|&n| self.slot_empty(n)).unwrap_or(1)
+    }
+
+    fn slot_name(&self, slot: u8) -> String {
+        match &self.state {
+            Some(s) if !self.slot_empty(slot) => s.preset_names[slot as usize - 1].clone(),
+            _ => "ACT".into(),
+        }
+    }
+
+    fn pick(&mut self, save: bool) {
+        let (tx, rx) = channel();
+        let dir = copies_dir();
+        std::thread::spawn(move || {
+            let mut d = rfd::FileDialog::new()
+                .set_title(if save {
+                    tr!("Copia della configurazione del DSP", "Copy of the DSP configuration")
+                } else {
+                    tr!("Configurazione del DSP da riprendere", "DSP configuration to take back")
+                })
+                .add_filter(tr!("Stato del DSP (.json)", "DSP state (.json)"), &["json"]);
+            if save {
+                d = d.set_file_name("dsp.json");
+            } else if dir.is_dir() {
+                d = d.set_directory(&dir);
+            }
+            let _ = tx.send(if save { d.save_file() } else { d.pick_file() });
+        });
+        self.picking = Some((save, rx));
+    }
+
+    fn picked(&mut self) {
+        let Some((save, rx)) = &self.picking else { return };
+        let (save, file) = match rx.try_recv() {
+            Ok(f) => (*save, f),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => (*save, None),
+        };
+        self.picking = None;
+        let Some(file) = file else { return };
+        if save {
+            self.save_when_checked(&file);
+            return;
+        }
+        match read_state(&file) {
+            Ok(s) if self.worker.is_some() && !self.busy => {
+                let mut c = s.config;
+                if let Some(w) = &self.want {
+                    c.name = w.name.clone();
+                }
+                self.commit(c, true);
+            }
+            Ok(_) => self.note = Some(tr!("il DSP non è pronto: riprova", "the DSP is not ready: try again").into()),
+            Err(e) => self.note = Some(e),
+        }
+    }
+
+    /// La copia contiene l'immagine del DSP, quindi serve una lettura fatta dopo l'ultima modifica.
+    fn save_when_checked(&mut self, file: &Path) {
+        let r = match (&self.state, &self.want) {
+            (Some(s), Some(w)) => {
+                if s.config == *w {
+                    save_state(s, file)
+                } else {
+                    self.to_save = Some(file.to_path_buf());
+                    self.busy = true;
+                    self.send(Cmd::Reread);
+                    return;
+                }
+            }
+            _ => return,
+        };
+        if let Err(e) = r {
+            self.note = Some(e);
+        }
+    }
+
+    fn dialog(&mut self, ctx: &egui::Context) {
+        let Some(ask) = self.ask.take() else { return };
+        // None = resta aperta, Some(false) = annullata
+        let mut choice = None;
+        let mut ask = ask;
+        let used: Vec<String> = (1..=30)
+            .map(|n| {
+                if self.slot_empty(n) {
+                    t!("U{n:02} (vuoto)", "U{n:02} (empty)")
+                } else {
+                    format!("U{n:02} {}", self.slot_name(n))
+                }
+            })
+            .collect();
+        egui::Modal::new(egui::Id::new("dsp_domanda")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            let (go, danger) = match &mut ask {
+                Ask::Link { ch, other } => {
+                    let (a, b) = (canali::short(*ch), canali::short(*other));
+                    ui.heading(t!("Collegare {b} a {a}?", "Link {b} to {a}?"));
+                    ui.label(t!(
+                        "{b} prende le regolazioni di {a}, guadagno compreso, e da ora cambiano insieme. Nome e ingressi sommati restano i suoi.",
+                        "{b} takes the settings of {a}, gain included, and from now on they change together. It keeps its own name and summed inputs."
+                    ));
+                    (tr!("Collega", "Link"), false)
+                }
+                Ask::Load(n) => {
+                    ui.heading(t!("Caricare U{n:02}?", "Load U{n:02}?"));
+                    ui.label(tr!(
+                        "Le modifiche non salvate in un preset si perdono.",
+                        "The changes not saved to a preset are lost."
+                    ));
+                    (tr!("Carica", "Load"), true)
+                }
+                Ask::Store { slot, name } => {
+                    ui.heading(tr!("Salva nel DSP", "Save to the DSP"));
+                    let before = *slot;
+                    stile::riga(ui, "Preset", "", |ui| {
+                        egui::ComboBox::from_id_salt("dsp_salva_in")
+                            .width(210.0)
+                            .selected_text(&used[*slot as usize - 1])
+                            .show_ui(ui, |ui| {
+                                for (k, n) in used.iter().enumerate() {
+                                    ui.selectable_value(slot, k as u8 + 1, n);
+                                }
+                            });
                     });
-                    ui.label(if i.gate_threshold_db <= -90.0 {
-                        tr!("spento", "off").to_string()
-                    } else {
-                        t!("soglia {:.1} dB", "threshold {:.1} dB", i.gate_threshold_db)
-                    });
-                    ui.end_row();
+                    if *slot != before {
+                        *name = self.slot_name(*slot);
+                    }
+                    stile::riga(
+                        ui,
+                        tr!("Nome", "Name"),
+                        tr!(
+                            "Al massimo 14 caratteri senza accenti",
+                            "At most 14 characters, no accents"
+                        ),
+                        |ui| {
+                            ui.add(egui::TextEdit::singleline(name).char_limit(14).desired_width(200.0));
+                            name.retain(|x| (' '..='~').contains(&x));
+                        },
+                    );
+                    let over = !self.slot_empty(*slot);
+                    if over {
+                        stile::riga_avviso(
+                            ui,
+                            &t!(
+                                "Sostituisce il contenuto di «{}»",
+                                "Replaces the contents of «{}»",
+                                used[*slot as usize - 1]
+                            ),
+                            "",
+                        );
+                    }
+                    (
+                        if over {
+                            tr!("Sostituisci", "Replace")
+                        } else {
+                            tr!("Salva", "Save")
+                        },
+                        over,
+                    )
+                }
+            };
+            // un preset senza nome, o chiamato come quelli vuoti, non si ritroverebbe
+            let ok =
+                !matches!(&ask, Ask::Store { name, .. } if name.trim().is_empty() || name.trim() == "Default Preset");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let b = if danger {
+                    stile::pericolo(go, ui)
+                } else {
+                    stile::principale(go, ui)
+                };
+                if ui.add_enabled(ok, b).clicked() {
+                    choice = Some(true);
+                }
+                if ui.button(tr!("Annulla", "Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    choice = Some(false);
                 }
             });
-    }
-}
-
-/// Stacco fra due sezioni.
-fn gap(ui: &mut egui::Ui) {
-    ui.add_space(6.0);
-    ui.separator();
-    ui.add_space(6.0);
-}
-
-/// Barra di livello con picco trattenuto.
-fn meter(ui: &mut egui::Ui, db: f64, peak: f64, clip: bool, limiting: bool) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(230.0, 10.0), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 3.0, stile::incavo(ui));
-    let x = |v: f64| rect.left() + rect.width() * (((v - METER_LO) / (METER_HI - METER_LO)).clamp(0.0, 1.0) as f32);
-    let col = if clip {
-        Color32::from_rgb(0xd0, 0x30, 0x30)
-    } else if db > 5.0 {
-        Color32::from_rgb(0xd9, 0xb0, 0x00)
-    } else {
-        Color32::from_rgb(0x30, 0xa0, 0x50)
-    };
-    if db > METER_LO {
-        p.rect_filled(
-            egui::Rect::from_min_max(rect.min, egui::pos2(x(db), rect.max.y)),
-            2.0,
-            col,
-        );
-    }
-    if peak > METER_LO {
-        let px = x(peak);
-        p.line_segment(
-            [egui::pos2(px, rect.top()), egui::pos2(px, rect.bottom())],
-            (2.0, ui.visuals().strong_text_color()),
-        );
-    }
-    // 0 dB
-    p.line_segment(
-        [egui::pos2(x(0.0), rect.top()), egui::pos2(x(0.0), rect.bottom())],
-        (1.0, ui.visuals().weak_text_color()),
-    );
-    if limiting {
-        p.text(
-            rect.right_center() + egui::vec2(4.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            "lim",
-            egui::FontId::proportional(10.0),
-            stile::avviso(ui),
-        );
+        });
+        match (choice, ask) {
+            (None, a) => self.ask = Some(a),
+            (Some(false), _) => {}
+            (_, Ask::Link { ch, other }) => {
+                if let Some(mut c) = self.want.clone() {
+                    c.link(ch, other, true);
+                    self.commit(c, true);
+                }
+            }
+            (_, Ask::Load(n)) => self.load(n),
+            (_, Ask::Store { slot, name }) => {
+                self.busy = true;
+                self.note = None;
+                self.send(Cmd::Store(slot, name.trim().into()));
+            }
+        }
     }
 }

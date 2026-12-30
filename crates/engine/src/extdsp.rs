@@ -3,7 +3,7 @@
 use crate::args::Args;
 use act_core::lingua::Testo;
 use act_core::{t, tr};
-use act_extdsp::proto::{LEVEL_CLIP, MAX_DELAY, freq_raw, gain_raw, level_db};
+use act_extdsp::proto::{LEVEL_CLIP, MAX_DELAY, OUT, freq_raw, gain_raw, level_db};
 use act_extdsp::{Slope, Xover};
 use std::time::{Duration, Instant};
 
@@ -21,8 +21,8 @@ const HELP: Testo = Testo(
   --mute on|off silenzia o riattiva l'uscita e quelle collegate (il DSP non lo fa rileggere).
   --backup salva la configurazione attiva nel preset utente SLOT (1–30) col NOME (al massimo 14
   caratteri); un preset già usato solo con --overwrite. Il preset di fabbrica non si tocca mai.
-  --restore rimette ritardo, guadagno, filtri e polarità di tutte le uscite come nello stato salvato
-  con --json (PEQ, matrice e nomi non si toccano), poi confronta tutta la configurazione.",
+  --restore rimette tutto come nello stato salvato con --json: ingressi, uscite, PEQ, matrice,
+  collegamenti e nomi dei canali; poi confronta tutta la configurazione.",
     "act-engine dsp [--json FILE] [--levels SECONDS]
                [--out N [--delay-ms MS | --delay-samples N] [--gain DB] [--lpf HZ:SLOPE|off]
                         [--hpf HZ:SLOPE|off] [--polarity normal|inverted] [--allow-louder]
@@ -36,8 +36,8 @@ const HELP: Testo = Testo(
   --mute on|off mutes or restores the output and the linked ones (the DSP cannot report it).
   --backup saves the active configuration to user preset SLOT (1–30) with NAME (at most 14
   characters); a preset already in use only with --overwrite. The factory preset is never touched.
-  --restore puts back delay, gain, filters and polarity of all outputs as in the state saved with
-  --json (PEQ, matrix and names are not touched), then compares the whole configuration.",
+  --restore puts everything back as in the state saved with --json: inputs, outputs, PEQ, matrix,
+  links and channel names; then compares the whole configuration.",
 );
 
 #[derive(Default)]
@@ -168,7 +168,11 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
                 a.hpf.hz(),
                 a.lpf.slope.short(),
                 a.lpf.hz(),
-                if a.invert { "invertita" } else { "normale" }
+                if a.invert {
+                    tr!("invertita", "inverted")
+                } else {
+                    tr!("normale", "normal")
+                }
             )
         );
         for f in a.followers(k) {
@@ -187,7 +191,7 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
         let mut outs = vec![k];
         outs.extend(st.config.outputs[k].followers(k));
         for o in outs {
-            d.write(&act_extdsp::Write::Mute { out: o as u8, on })
+            d.write(&act_extdsp::Write::Mute { ch: OUT + o as u8, on })
                 .map_err(|e| e.to_string())?;
             println!(
                 "{}",
@@ -208,12 +212,10 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
         let txt = std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?;
         let v: serde_json::Value = serde_json::from_str(&txt).map_err(|e| format!("{f}: {e}"))?;
         let saved = act_extdsp::State::from_json(&v)?;
-        for (k, o) in saved.config.outputs.iter().enumerate() {
-            if o.linked_to.is_none() {
-                // si torna a uno stato già in uso: anche un guadagno più alto è ammesso
-                d.set_output(k, &o.settings(), true).map_err(|e| e.to_string())?;
-            }
-        }
+        // si torna a uno stato già in uso: anche un guadagno più alto è ammesso
+        let (now, _) = d.config().map_err(|e| e.to_string())?;
+        d.apply(&now, &saved.config).map_err(|e| e.to_string())?;
+        d.verify(&saved.config).map_err(|e| e.to_string())?;
         let (_, img) = d.config().map_err(|e| e.to_string())?;
         let diff: Vec<String> = img
             .iter()
@@ -226,16 +228,16 @@ pub fn main(args: Vec<String>) -> Result<(), String> {
             println!(
                 "{}",
                 t!(
-                    "uscite ripristinate da {f}: configurazione identica byte per byte",
-                    "outputs restored from {f}: configuration identical byte for byte"
+                    "configurazione ripristinata da {f}: identica byte per byte",
+                    "configuration restored from {f}: identical byte for byte"
                 )
             );
         } else {
             println!(
                 "{}",
                 t!(
-                    "uscite ripristinate da {f}; byte diversi dallo stato salvato: {}",
-                    "outputs restored from {f}; bytes different from the saved state: {}",
+                    "configurazione ripristinata da {f}; byte diversi dallo stato salvato: {}",
+                    "configuration restored from {f}; bytes different from the saved state: {}",
                     diff.join(", ")
                 )
             );

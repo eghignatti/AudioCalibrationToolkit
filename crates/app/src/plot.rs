@@ -143,21 +143,9 @@ pub fn freq_plot(ui: &mut egui::Ui, id: &str, height: f32, curves: &[Curve], y: 
     freq_plot_zone(ui, id, height, curves, y, None);
 }
 
-/// Come [`freq_plot`], con due linee verticali sottili ai limiti della zona di correzione (Hz).
-pub fn freq_plot_zone(
-    ui: &mut egui::Ui,
-    id: &str,
-    height: f32,
-    curves: &[Curve],
-    y: Option<(f64, f64)>,
-    zone: Option<(f64, f64)>,
-) {
-    let limits = ui.visuals().weak_text_color();
-    let top = ui.cursor().top();
-    let hidden = legend(ui, id, curves, zone.map(|_| limits));
-    // la legenda fa parte dell'altezza chiesta
-    let height = (height - (ui.cursor().top() - top)).max(180.0);
-    let mut p = Plot::new(id)
+/// Grafico vuoto con le frequenze in logaritmo (x = log10 Hz) e i dB.
+pub fn log_plot<'a>(id: &str, height: f32) -> Plot<'a> {
+    Plot::new(id)
         .height(height)
         // griglia tenue: le curve davanti, le righe dietro
         .grid_spacing(egui::Rangef::new(8.0, 3000.0))
@@ -174,9 +162,26 @@ pub fn freq_plot_zone(
             let s = format!("{} Hz  {:+.1} dB", fmt_hz(10f64.powf(v.x)), v.y);
             if name.is_empty() { s } else { format!("{name}\n{s}") }
         })
+        .allow_scroll(false)
+}
+
+/// Come [`freq_plot`], con due linee verticali sottili ai limiti della zona di correzione (Hz).
+pub fn freq_plot_zone(
+    ui: &mut egui::Ui,
+    id: &str,
+    height: f32,
+    curves: &[Curve],
+    y: Option<(f64, f64)>,
+    zone: Option<(f64, f64)>,
+) {
+    let limits = ui.visuals().weak_text_color();
+    let top = ui.cursor().top();
+    let hidden = legend(ui, id, curves, zone.map(|_| limits));
+    // la legenda fa parte dell'altezza chiesta
+    let height = (height - (ui.cursor().top() - top)).max(180.0);
+    let mut p = log_plot(id, height)
         .include_x(20f64.log10())
-        .include_x(20000f64.log10())
-        .allow_scroll(false);
+        .include_x(20000f64.log10());
     if let Some((lo, hi)) = y {
         p = p.include_y(lo).include_y(hi);
     }

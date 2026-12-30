@@ -35,6 +35,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-30">
+      <description>
+        <p>The external DSP tab now controls the t.racks DSP 4x4 Mini and Mini Pro: levels, mutes, polarity, delay, routing, links, crossovers, parametric EQ, compressor, gate, names and presets.</p>
+        <p xml:lang="it">La scheda del DSP esterno ora comanda i t.racks DSP 4x4 Mini e Mini Pro: volumi, muti, polarità, ritardo, ingressi, collegamenti, tagli, equalizzatore, compressore, gate, nomi e preset.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-27">
       <description>
         <p>Redesigned window, with explanations in tooltips and light and dark themes. The whole program is in English and Italian.</p>

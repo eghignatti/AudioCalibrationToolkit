@@ -11,12 +11,14 @@
 //! Verificato su un DSP vero (firmware `4x4MINIPRO V010`).
 //!
 //! Le richieste possibili sono solo quelle di [`Read`] (letture) e [`Write`] (elenco chiuso di
-//! scritture: ritardo, guadagno, taglio, polarità e muto delle uscite, salvataggio in un preset
-//! utente). Alcuni comandi del DSP non si possono mandare: PIN di blocco `0x2f`, salvataggio sul
-//! preset di fabbrica, ripristino e riavvio, matrice e collegamenti.
+//! scritture). Alcuni comandi del DSP non si possono mandare: PIN di blocco `0x2f`, preset di
+//! fabbrica, ripristino e riavvio, generatore di prova.
 
 pub mod config;
+pub mod curva;
 pub mod device;
+pub mod edit;
+pub mod finto;
 #[cfg(target_os = "linux")]
 pub mod hid;
 pub mod proto;
@@ -24,13 +26,22 @@ pub mod proto;
 use act_core::{t, tr};
 pub use config::{Band, Config, Input, OutSettings, Output, PeqType, Slope, Xover};
 pub use device::{Device, Error, Levels, Link, State};
-pub use proto::{Read, Write};
+pub use proto::{Comp, Gate, Read, Write};
 
-/// Trova il DSP e lo apre (accesso esclusivo finché il valore vive).
+/// Trova il DSP e lo apre (accesso esclusivo finché il valore vive). Con `ACT_DSP_FINTO=stato.json` apre
+/// un DSP simulato che parte da quello stato.
 #[cfg(target_os = "linux")]
-pub fn open() -> Result<Device<hid::Hidraw>, Error> {
+pub fn open() -> Result<Device<Box<dyn Link>>, Error> {
+    if let Some(p) = std::env::var_os("ACT_DSP_FINTO").filter(|p| !p.is_empty()) {
+        let p = std::path::PathBuf::from(p);
+        let bad = |e: String| Error::Bad(format!("{}: {e}", p.display()));
+        let txt = std::fs::read_to_string(&p).map_err(|e| bad(e.to_string()))?;
+        let v = serde_json::from_str(&txt).map_err(|e| bad(e.to_string()))?;
+        let st = State::from_json(&v).map_err(bad)?;
+        return Ok(Device::new(Box::new(finto::FakeDsp::from_state(st))));
+    }
     let path = hid::find().ok_or(Error::NotFound)?;
-    Ok(Device::new(hid::Hidraw::open(&path)?))
+    Ok(Device::new(Box::new(hid::Hidraw::open(&path)?)))
 }
 
 /// Stato in testo, per il terminale.
@@ -56,10 +67,10 @@ pub fn describe(st: &State) -> String {
             } else {
                 tr!("normale", "normal")
             },
-            if i.gate_threshold_db <= -90.0 {
+            if !i.gate_on() {
                 tr!("spento", "off").to_string()
             } else {
-                t!("soglia {:.1} dB", "threshold {:.1} dB", i.gate_threshold_db)
+                t!("soglia {:.1} dB", "threshold {:.1} dB", i.gate_threshold_db())
             }
         );
     }
@@ -94,7 +105,7 @@ pub fn describe(st: &State) -> String {
                 t!(
                     "acceso (soglia {:+.1} dB)",
                     "on (threshold {:+.1} dB)",
-                    o.comp_threshold_db
+                    o.comp_threshold_db()
                 )
             } else {
                 tr!("spento", "off").into()

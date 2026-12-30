@@ -5,7 +5,8 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
-use crate::config::{Config, IMAGE_LEN, OutSettings};
+use crate::config::{Config, IMAGE_LEN, OutSettings, is_pro};
+use crate::edit::{plan, plan_links};
 use crate::proto::{self, REPORT, Read, Write};
 
 /// Canale verso il DSP (hidraw sul sistema, finto nelle prove).
@@ -138,14 +139,15 @@ impl State {
         let image = (0..hex.len() / 2)
             .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string()))
             .collect::<Result<Vec<u8>, _>>()?;
+        let firmware = v["firmware"].as_str().unwrap_or("");
         Ok(State {
-            firmware: v["firmware"].as_str().unwrap_or("").into(),
+            firmware: firmware.into(),
             active_preset: v["preset_attivo"].as_u64().unwrap_or(0) as u8,
             preset_names: v["nomi_preset"]
                 .as_array()
                 .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
                 .unwrap_or_default(),
-            config: Config::parse(&image)?,
+            config: Config::parse(&image, is_pro(firmware))?,
             image,
         })
     }
@@ -182,11 +184,22 @@ impl Levels {
     }
 }
 
+impl Link for Box<dyn Link> {
+    fn send(&mut self, report: &[u8; REPORT]) -> io::Result<()> {
+        (**self).send(report)
+    }
+    fn recv(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
+        (**self).recv(timeout)
+    }
+}
+
 /// DSP aperto.
 pub struct Device<L: Link> {
     link: L,
     /// Attesa massima per una risposta.
     pub timeout: Duration,
+    /// Letto dal firmware all'inizio: è un Mini Pro.
+    pro: Option<bool>,
 }
 
 impl<L: Link> Device<L> {
@@ -194,6 +207,7 @@ impl<L: Link> Device<L> {
         Device {
             link,
             timeout: Duration::from_millis(500),
+            pro: None,
         }
     }
 
@@ -213,8 +227,8 @@ impl<L: Link> Device<L> {
         Err(Error::NoReply(r))
     }
 
-    /// Modello, blocco, preset e configurazione attiva.
-    pub fn state(&mut self) -> Result<State, Error> {
+    /// Saluto e modello. Va fatto per primo: senza saluto il DSP non risponde alle altre richieste.
+    fn hello(&mut self) -> Result<String, Error> {
         self.ask(Read::Hello)?;
         let fw = self.ask(Read::Firmware)?;
         let firmware = String::from_utf8_lossy(&fw[1..]).trim().to_string();
@@ -224,6 +238,13 @@ impl<L: Link> Device<L> {
                 "«{firmware}» (ACT knows the t.racks DSP 4x4 Mini and Mini Pro)"
             )));
         }
+        self.pro = Some(is_pro(&firmware));
+        Ok(firmware)
+    }
+
+    /// Modello, blocco, preset e configurazione attiva.
+    pub fn state(&mut self) -> Result<State, Error> {
+        let firmware = self.hello()?;
         let info = self.ask(Read::Info)?;
         if info.get(6).copied().unwrap_or(0) != 0 {
             return Err(Error::Locked);
@@ -252,8 +273,8 @@ impl<L: Link> Device<L> {
     /// controlla rileggendo la configurazione.
     pub fn write(&mut self, w: &Write) -> Result<(), Error> {
         let report = w.encode().map_err(Error::Bad)?;
-        // il salvataggio di un preset scrive nella flash: il DSP conferma dopo ~2 s
-        let wait = if matches!(w, Write::StorePreset(_)) {
+        // salvare o caricare un preset tiene occupato il DSP: conferma dopo ~2 s
+        let wait = if matches!(w, Write::StorePreset(_) | Write::LoadPreset(_)) {
             Duration::from_secs(5)
         } else {
             self.timeout
@@ -288,8 +309,7 @@ impl<L: Link> Device<L> {
         Err(Error::NoAck(w.clone()))
     }
 
-    /// Porta un'uscita alle regolazioni `want`: una scrittura per parametro cambiato, poi rilegge la
-    /// configurazione e controlla l'uscita e quelle collegate (il DSP le aggiorna da solo).
+    /// Porta un'uscita alle regolazioni `want` e controlla rileggendo, anche le uscite collegate.
     ///
     /// Rifiuta: un'uscita che ne segue un'altra (si scrive sulla prima del gruppo) e, se l'uscita
     /// riceve segnale, un guadagno più alto di quello attuale senza `allow_louder`.
@@ -309,73 +329,102 @@ impl<L: Link> Device<L> {
                 m + 1
             )));
         }
-        let cur = o.settings();
-        if o.sources != 0 && want.gain_raw > cur.gain_raw && !allow_louder {
+        // anche un'uscita collegata, che ha i suoi ingressi, cambia volume
+        let group = cfg.group(out + proto::OUT as usize);
+        let playing = (0..4).any(|k| group >> k & 1 == 1 && cfg.outputs[k].sources != 0);
+        if playing && want.gain_raw > o.gain_raw && !allow_louder {
             return Err(Error::Refused(t!(
                 "l'uscita {} suona: il guadagno salirebbe da {:+.1} a {:+.1} dB (serve la conferma)",
                 "output {} is playing: the gain would rise from {:+.1} to {:+.1} dB (confirmation needed)",
                 out + 1,
-                proto::gain_db(cur.gain_raw),
+                proto::gain_db(o.gain_raw),
                 proto::gain_db(want.gain_raw)
             )));
         }
-        let n = out as u8;
-        let mut todo = Vec::new();
-        // prima ciò che abbassa o non cambia il livello, il guadagno per ultimo se sale
-        if want.gain_raw < cur.gain_raw {
-            todo.push(Write::Gain {
-                out: n,
-                raw: want.gain_raw,
-            });
+        let mut new = cfg.clone();
+        let o = &mut new.outputs[out];
+        o.delay_samples = want.delay_samples;
+        o.gain_raw = want.gain_raw;
+        o.hpf = want.hpf;
+        o.lpf = want.lpf;
+        o.invert = want.invert;
+        new.sync_links();
+        self.apply(&cfg, &new)?;
+        self.verify(&new)
+    }
+
+    /// Porta il DSP da `cur` a `want`, scrivendo solo ciò che cambia: prima i collegamenti, poi i valori
+    /// ([`plan`]). Non rilegge: dopo l'ultima modifica si chiama [`Device::verify`].
+    pub fn apply(&mut self, cur: &Config, want: &Config) -> Result<(), Error> {
+        let links = plan_links(cur, want);
+        if links.is_empty() {
+            return self.write_all(&plan(cur, want, false));
         }
-        if want.invert != cur.invert {
-            todo.push(Write::Invert {
-                out: n,
-                on: want.invert,
-            });
+        self.write_all(&links)?;
+        // chi entra in un gruppo ha preso le regolazioni del primo: si riparte da ciò che c'è
+        let (now, _) = self.config()?;
+        if !plan_links(&now, want).is_empty() {
+            return Err(Error::Mismatch(tr!("collegamenti", "links").into()));
         }
-        if want.delay_samples != cur.delay_samples {
-            todo.push(Write::Delay {
-                out: n,
-                samples: want.delay_samples,
-            });
-        }
-        if want.hpf != cur.hpf {
-            todo.push(Write::HighPass {
-                out: n,
-                freq_raw: want.hpf.freq_raw,
-                slope: want.hpf.slope.raw(),
-            });
-        }
-        if want.lpf != cur.lpf {
-            todo.push(Write::LowPass {
-                out: n,
-                freq_raw: want.lpf.freq_raw,
-                slope: want.lpf.slope.raw(),
-            });
-        }
-        if want.gain_raw > cur.gain_raw {
-            todo.push(Write::Gain {
-                out: n,
-                raw: want.gain_raw,
-            });
-        }
-        for w in &todo {
-            self.write(w)?;
-        }
-        let (after, _) = self.config()?;
-        let o2 = &after.outputs[out];
-        for k in std::iter::once(out).chain(o2.followers(out)) {
-            let got = after.outputs[k].settings();
-            if !same(&got, want) {
-                return Err(Error::Mismatch(t!(
-                    "uscita {}: chiesto {want:?}, il DSP ha {got:?}",
-                    "output {}: asked for {want:?}, the DSP has {got:?}",
-                    k + 1
-                )));
+        self.write_all(&plan(&now, want, false))
+    }
+
+    /// Rilegge la configurazione e la confronta con `want`, comprese le uscite che seguono un'altra;
+    /// ciò che manca si scrive ancora una volta. Restituisce la configurazione del DSP, con i muti di
+    /// `want` (il DSP può non riportarli).
+    pub fn verify(&mut self, want: &Config) -> Result<Config, Error> {
+        let mut missing = Vec::new();
+        for again in [true, false] {
+            let (mut got, _) = self.config()?;
+            got.keep_mutes(want);
+            missing = plan_links(&got, want);
+            missing.extend(plan(&got, want, true));
+            if missing.is_empty() {
+                return Ok(got);
+            }
+            if again {
+                self.write_all(&missing)?;
             }
         }
-        Ok(after)
+        let list: Vec<String> = missing.iter().map(|w| format!("{w:?}")).collect();
+        Err(Error::Mismatch(list.join(", ")))
+    }
+
+    fn write_all(&mut self, list: &[Write]) -> Result<(), Error> {
+        for w in list {
+            self.write(w)?;
+            if matches!(w, Write::Gain { .. }) {
+                // un aumento è diviso in passi: il volume sale in una frazione di secondo, non di colpo
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        Ok(())
+    }
+
+    /// Carica il preset utente `slot` (1..30, non vuoto): sostituisce la configurazione attiva.
+    pub fn load_preset(&mut self, slot: u8) -> Result<(), Error> {
+        if !(1..=30).contains(&slot) {
+            return Err(Error::Refused(t!(
+                "preset {slot}: solo U01..U30",
+                "preset {slot}: only U01..U30"
+            )));
+        }
+        let name = self.ask(Read::PresetName(slot - 1))?;
+        if String::from_utf8_lossy(&name[2..]).trim_end() == "Default Preset" {
+            return Err(Error::Refused(t!("U{slot:02} è vuoto", "U{slot:02} is empty")));
+        }
+        // come il programma del produttore: carica, rilegge, attiva
+        self.write(&Write::LoadPreset(slot))?;
+        self.config()?;
+        self.write(&Write::Activate)?;
+        std::thread::sleep(Duration::from_millis(100));
+        match self.ask(Read::ActivePreset)?.get(1) {
+            Some(&n) if n == slot => Ok(()),
+            n => Err(Error::Mismatch(t!(
+                "preset attivo {n:?} invece di {slot}",
+                "active preset {n:?} instead of {slot}"
+            ))),
+        }
     }
 
     /// Salva la configurazione attiva nel preset utente `slot` (1..30) con il nome `name`, come il
@@ -413,6 +462,10 @@ impl<L: Link> Device<L> {
 
     /// Solo la configurazione attiva (per controllare una scrittura).
     pub fn config(&mut self) -> Result<(Config, Vec<u8>), Error> {
+        if self.pro.is_none() {
+            self.hello()?;
+        }
+        let pro = self.pro == Some(true);
         let mut image = Vec::with_capacity(IMAGE_LEN);
         for pg in 0..9 {
             let p = self.ask(Read::ConfigPage(pg))?;
@@ -425,7 +478,7 @@ impl<L: Link> Device<L> {
             }
             image.extend_from_slice(&p[2..52]);
         }
-        Ok((Config::parse(&image).map_err(Error::Bad)?, image))
+        Ok((Config::parse(&image, pro).map_err(Error::Bad)?, image))
     }
 
     pub fn levels(&mut self) -> Result<Levels, Error> {
@@ -433,146 +486,12 @@ impl<L: Link> Device<L> {
     }
 }
 
-fn same(a: &OutSettings, b: &OutSettings) -> bool {
-    // con un filtro escluso la frequenza non conta
-    let xo = |x: &crate::config::Xover, y: &crate::config::Xover| {
-        x.slope == y.slope && (x.slope == crate::config::Slope::Bypass || x.freq_raw == y.freq_raw)
-    };
-    a.delay_samples == b.delay_samples
-        && a.gain_raw == b.gain_raw
-        && a.invert == b.invert
-        && xo(&a.hpf, &b.hpf)
-        && xo(&a.lpf, &b.lpf)
-}
-
-#[cfg(test)]
-pub(crate) mod fake {
-    //! DSP finto che risponde da un'immagine di esempio (formato letto su un DSP vero).
-    use super::*;
-    use std::collections::VecDeque;
-
-    pub struct FakeDsp {
-        pub image: Vec<u8>,
-        pub names: Vec<String>,
-        pub firmware: String,
-        pub locked: bool,
-        pub active: u8,
-        /// Scritture che il DSP finto «dimentica» (per provare i controlli).
-        pub ignore: Vec<u8>,
-        pub sent: Vec<Vec<u8>>,
-        queue: VecDeque<Vec<u8>>,
-    }
-
-    fn frame(p: &[u8]) -> Vec<u8> {
-        let mut f = vec![0x10, 0x02, 0x01, 0x00, p.len() as u8];
-        f.extend_from_slice(p);
-        f.extend_from_slice(&[0x10, 0x03, proto::checksum(p)]);
-        f.resize(REPORT, 0);
-        f
-    }
-
-    impl FakeDsp {
-        pub fn new(image: Vec<u8>, names: Vec<String>, firmware: &str) -> Self {
-            FakeDsp {
-                image,
-                names,
-                firmware: firmware.into(),
-                locked: false,
-                active: 1,
-                ignore: vec![],
-                sent: vec![],
-                queue: VecDeque::new(),
-            }
-        }
-    }
-
-    impl Link for FakeDsp {
-        fn send(&mut self, r: &[u8; REPORT]) -> io::Result<()> {
-            let p = proto::decode(&{
-                // la trama in uscita ha SRC/DST 00 01: la si rilegge come risposta per riusare decode
-                let mut x = r.to_vec();
-                x[2] = 1;
-                x[3] = 0;
-                x
-            })
-            .map_err(io::Error::other)?;
-            self.sent.push(p.clone());
-            // prima un residuo di una risposta vecchia, poi la risposta vera
-            self.queue.push_back(frame(&[0x01]));
-            let rep = match p[0] {
-                0x10 => vec![0x10, 0x1f],
-                0x13 => [&[0x13u8][..], self.firmware.as_bytes()].concat(),
-                0x2c => vec![0x2c, 0, 0x27, 0x0f, 0, 0, self.locked as u8, 0],
-                0x14 => vec![0x14, self.active],
-                op @ (0x31 | 0x32 | 0x34 | 0x36 | 0x38) => {
-                    // scrive nell'uscita e in quelle che la seguono, come il firmware
-                    let out = (p[1] - 4) as usize;
-                    let at = |k: usize| 112 + 74 * k;
-                    let mask = self.image[at(out) + 72];
-                    if !self.ignore.contains(&op) {
-                        for k in (0..4).filter(|&k| k == out || (mask >> k & 1 == 1)) {
-                            let b = at(k);
-                            match op {
-                                0x31 => {
-                                    self.image[b + 12..b + 14].copy_from_slice(&p[2..4]);
-                                    self.image[b + 15] = p[4];
-                                }
-                                0x32 => {
-                                    self.image[b + 10..b + 12].copy_from_slice(&p[2..4]);
-                                    self.image[b + 14] = p[4];
-                                }
-                                0x34 => self.image[b + 66..b + 68].copy_from_slice(&p[2..4]),
-                                0x36 => self.image[b + 68] = p[2],
-                                _ => self.image[b + 70..b + 72].copy_from_slice(&p[2..4]),
-                            }
-                        }
-                    }
-                    vec![0x01]
-                }
-                0x26 => {
-                    // eco del nome, come il DSP vero
-                    self.image[2..16].copy_from_slice(&p[1..15]);
-                    [vec![0x01, 0x01], p[1..15].to_vec()].concat()
-                }
-                0x21 => {
-                    assert!(p[1] >= 1, "salvataggio sul preset di fabbrica");
-                    self.names[p[1] as usize - 1] = String::from_utf8_lossy(&self.image[2..16]).trim_end().into();
-                    self.active = p[1];
-                    vec![0x01]
-                }
-                0x12 => vec![0x01],
-                0x29 => {
-                    let mut n = format!("{:<14}", self.names[p[1] as usize]).into_bytes();
-                    n.truncate(14);
-                    [vec![0x29, p[1]], n].concat()
-                }
-                0x27 => [vec![0x24, p[1]], self.image[50 * p[1] as usize..][..50].to_vec()].concat(),
-                0x40 => {
-                    let mut l = vec![0x40];
-                    for k in 0..8u32 {
-                        let v = 1000 * (k + 1);
-                        l.extend_from_slice(&[(v >> 8) as u8, (v >> 16) as u8, v as u8]);
-                    }
-                    l.extend_from_slice(&[0x02, 0, 0]);
-                    l
-                }
-                _ => return Err(io::Error::other("richiesta non prevista")),
-            };
-            self.queue.push_back(frame(&rep));
-            Ok(())
-        }
-
-        fn recv(&mut self, _: Duration) -> io::Result<Option<Vec<u8>>> {
-            Ok(self.queue.pop_front())
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::fake::FakeDsp;
     use super::*;
     use crate::config::{PeqType, Slope, Xover};
+    use crate::finto::FakeDsp;
+    use crate::proto::OUT;
 
     pub(crate) fn fixture() -> (Vec<u8>, Vec<String>) {
         let v: serde_json::Value = serde_json::from_str(include_str!("../tests/data/4x4minipro.json")).unwrap();
@@ -664,6 +583,122 @@ mod tests {
         assert_eq!(st.active_name(), "U04 ACT backup");
         assert_eq!(st.config.name, "ACT backup");
         assert!(!d.link.sent.iter().any(|p| p[0] == 0x2f || p == &[0x21, 0]));
+    }
+
+    #[test]
+    fn modifica_tutto_e_torna_indietro() {
+        let (img, names) = fixture();
+        let mut d = Device::new(FakeDsp::new(img.clone(), names, "4x4MINIPRO V010"));
+        let (start, _) = d.config().unwrap();
+        let mut w = start.clone();
+        // 3 da sola con regolazioni sue, 1+2 restano insieme, A+B collegati
+        w.link(OUT as usize + 2, OUT as usize + 3, false);
+        w.link(0, 1, true);
+        w.inputs[0].gain_raw = 200;
+        w.inputs[0].gate.threshold_raw = 60;
+        w.inputs[2].name = "Sub".into();
+        let o = &mut w.outputs[0];
+        o.peq[2] = crate::config::Band {
+            gain_raw: 90,
+            freq_raw: 60,
+            q_raw: 40,
+            kind: Some(PeqType::LowShelf),
+            bypassed: false,
+        };
+        o.comp.ratio = 15;
+        o.comp.threshold_raw = 170;
+        o.sources = 1;
+        o.muted = true;
+        w.outputs[2].gain_raw = 150;
+        w.outputs[2].sources = 8;
+        w.sync_links();
+        d.apply(&start, &w).unwrap();
+        assert_eq!(d.verify(&w).unwrap(), w);
+        assert_eq!(w.outputs[1].peq[2], w.outputs[0].peq[2], "la 2 segue la 1");
+        assert_eq!(w.inputs[1].gain_raw, 200, "B segue A");
+        assert_eq!((w.outputs[3].linked_to, w.outputs[3].gain_raw), (None, 280));
+        assert_eq!(
+            w.outputs[1].sources, start.outputs[1].sources,
+            "gli ingressi restano suoi"
+        );
+        // si torna com'era, byte per byte
+        d.apply(&w, &start).unwrap();
+        d.verify(&start).unwrap();
+        assert_eq!(d.config().unwrap().1, img);
+        // niente di diverso: non si scrive niente
+        let n = d.link.sent.len();
+        d.apply(&start, &start.clone()).unwrap();
+        assert_eq!(d.link.sent.len(), n);
+        assert!(
+            !d.link
+                .sent
+                .iter()
+                .any(|p| [0x2f, 0x23, 0x25, 0x04, 0x39].contains(&p[0]))
+        );
+    }
+
+    #[test]
+    fn aumenti_a_passi_e_collegate_ostinate() {
+        let (img, names) = fixture();
+        let mut d = Device::new(FakeDsp::new(img, names, "4x4MINIPRO V010"));
+        let (start, _) = d.config().unwrap();
+        let mut w = start.clone();
+        w.outputs[0].gain_raw = 315;
+        w.outputs[0].muted = true;
+        w.sync_links();
+        let n = d.link.sent.len();
+        d.apply(&start, &w).unwrap();
+        let g: Vec<u16> = d.link.sent[n..]
+            .iter()
+            .filter(|p| p[0] == 0x34)
+            .map(|p| p[2] as u16 | (p[3] as u16) << 8)
+            .collect();
+        assert_eq!(g, [290, 300, 310, 315], "al massimo 1 dB per volta");
+        assert_eq!(d.link.sent[n][0], 0x35, "prima il muto");
+        // un firmware che non porta la PEQ sulle collegate: ci pensa la verifica
+        d.link.solo_primo = true;
+        let mut w2 = w.clone();
+        w2.outputs[0].peq[0].gain_raw = 100;
+        w2.sync_links();
+        d.apply(&w, &w2).unwrap();
+        assert_ne!(d.config().unwrap().0.outputs[1].peq[0].gain_raw, 100);
+        assert_eq!(d.verify(&w2).unwrap().outputs[1].peq[0].gain_raw, 100);
+    }
+
+    #[test]
+    fn esclusioni_per_modello() {
+        // Mini Pro: due byte per uscita (letto sul DSP: 126 0 126 0 127 0 127 0); Mini: uno
+        let (mut img, _) = fixture();
+        img[412..420].copy_from_slice(&[126, 0, 126, 0, 127, 0, 127, 0]);
+        let on = |pro: bool| -> Vec<usize> {
+            let c = Config::parse(&img, pro).unwrap();
+            let n = |o: &crate::config::Output| o.peq.iter().filter(|b| !b.bypassed).count();
+            c.outputs.iter().map(n).collect()
+        };
+        assert_eq!(on(true), [1, 1, 0, 0]);
+        assert_eq!(on(false), [1, 7, 1, 7]);
+        // il firmware si legge anche se si comincia dalla configurazione, dopo il saluto
+        let mut d = Device::new(FakeDsp::new(img.clone(), vec![String::new(); 30], "4x4MINIPRO V010"));
+        assert!(d.config().unwrap().0.outputs[3].peq.iter().all(|b| b.bypassed));
+        assert_eq!(d.link.sent[0][0], 0x10);
+    }
+
+    #[test]
+    fn carica_un_preset() {
+        let (img, names) = fixture();
+        let mut d = Device::new(FakeDsp::new(img, names, "4x4MINIPRO V010"));
+        let (c, _) = d.config().unwrap();
+        d.store_preset(4, "Prova", false).unwrap();
+        let mut w = c.clone();
+        w.outputs[0].delay_samples = 480;
+        w.sync_links();
+        d.apply(&c, &w).unwrap();
+        d.load_preset(4).unwrap();
+        let st = d.state().unwrap();
+        assert_eq!(st.active_name(), "U04 Prova");
+        assert_eq!(st.config.outputs[0].delay_samples, c.outputs[0].delay_samples);
+        assert!(matches!(d.load_preset(0), Err(Error::Refused(_))));
+        assert!(matches!(d.load_preset(9), Err(Error::Refused(_))), "vuoto");
     }
 
     #[test]

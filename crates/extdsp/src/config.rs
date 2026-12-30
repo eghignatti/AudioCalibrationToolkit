@@ -2,12 +2,14 @@
 //!
 //! Posizioni da miniDSP-Linux (`analysis/protocol.md`, «Configuration File Format») confermate da
 //! openDSP-4x4 e da un DSP vero: nome a 2, ingressi da 24 byte a 16, uscite da 74 byte a 112,
-//! esclusioni delle bande PEQ a 412–415, gruppi di uscite collegate al byte 72 di ogni uscita
-//! (la prima del gruppo ha la maschera, es. `03` = uscite 1 e 2; le altre `00` e la seguono, comprese
-//! le esclusioni delle bande: verificato con il programma del produttore). Lo stato di muto **non** è nell'immagine (openDSP-4x4:
-//! nessuna lettura lo riporta), quindi qui non c'è.
+//! esclusioni delle bande PEQ da 412 (un byte per uscita sul Mini, due sul Mini Pro), gruppi di uscite collegate al byte 72 di ogni uscita
+//! (la prima del gruppo ha la maschera, es. `03` = uscite 1 e 2; le altre `00`), e allo stesso modo il
+//! byte 22 degli ingressi. Chi segue ha le stesse regolazioni tranne nome e ingressi sommati (verificato su
+//! un Mini Pro). Il muto è a 408 (ingressi) e 410 (uscite): 410 verificato su un Mini Pro V010; secondo
+//! openDSP-4x4 qualche firmware non lo riporta.
 
-use crate::proto::{delay_ms, freq_hz, gain_db, peq_gain_db, q_value};
+use crate::proto::{Comp, Gate, delay_ms, freq_hz, gain_db, peq_gain_db, q_value, threshold_db};
+use act_core::subfit::XoFamily;
 use act_core::{t, tr};
 
 pub const IMAGE_LEN: usize = 450;
@@ -15,7 +17,19 @@ const INPUT_AT: usize = 16;
 const INPUT_LEN: usize = 24;
 const OUTPUT_AT: usize = 112;
 const OUTPUT_LEN: usize = 74;
+const MUTE_AT: [usize; 2] = [408, 410];
 const PEQ_BYPASS_AT: usize = 412;
+
+/// Il firmware è quello di un Mini Pro.
+pub fn is_pro(firmware: &str) -> bool {
+    firmware.contains("PRO")
+}
+
+/// Byte con le esclusioni delle bande dell'uscita `k`.
+pub(crate) fn bypass_at(k: usize, pro: bool) -> usize {
+    PEQ_BYPASS_AT + if pro { 2 * k } else { k }
+}
+
 /// Bande PEQ per uscita.
 pub const BANDS: usize = 7;
 
@@ -67,6 +81,17 @@ impl Slope {
             Slope::Bw18 | Slope::Bl18 => 3,
             Slope::Bw24 | Slope::Bl24 | Slope::Lr24 => 4,
         }
+    }
+
+    /// Famiglia e ordine (None se escluso).
+    pub fn family(self) -> Option<(XoFamily, u8)> {
+        let f = match self {
+            Slope::Bypass => return None,
+            Slope::Bw6 | Slope::Bw12 | Slope::Bw18 | Slope::Bw24 => XoFamily::Butterworth,
+            Slope::Bl6 | Slope::Bl12 | Slope::Bl18 | Slope::Bl24 => XoFamily::Bessel,
+            Slope::Lr12 | Slope::Lr24 => XoFamily::LinkwitzRiley,
+        };
+        Some((f, self.order()))
     }
 
     /// Sigla come nel programma del produttore (BW-18, LR-24…); «off» se escluso.
@@ -124,6 +149,15 @@ impl PeqType {
         PeqType::ALL.get(b as usize).copied()
     }
 
+    pub fn raw(self) -> u8 {
+        self as u8
+    }
+
+    /// Ha un guadagno (campane e scaffali).
+    pub fn has_gain(self) -> bool {
+        matches!(self, PeqType::Peak | PeqType::LowShelf | PeqType::HighShelf)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             PeqType::Peak => tr!("campana", "bell"),
@@ -161,7 +195,7 @@ pub struct Band {
     pub freq_raw: u16,
     pub q_raw: u8,
     pub kind: Option<PeqType>,
-    /// Esclusa (bit della maschera a 412–415; da confermare sulle uscite collegate in coppia).
+    /// Esclusa (bit della maschera dell'uscita).
     pub bypassed: bool,
 }
 
@@ -182,7 +216,7 @@ impl Band {
     pub fn effective(&self) -> bool {
         !self.bypassed
             && match self.kind {
-                Some(PeqType::Peak | PeqType::LowShelf | PeqType::HighShelf) => self.gain_raw != 120,
+                Some(k) if k.has_gain() => self.gain_raw != 120,
                 _ => true,
             }
     }
@@ -193,10 +227,22 @@ pub struct Input {
     pub name: String,
     pub gain_raw: u16,
     pub invert: bool,
-    pub gate_threshold_db: f64,
+    pub gate: Gate,
+    pub muted: bool,
+    /// Come in [`Output`]: ingressi collegati.
+    pub link_mask: u8,
+    pub linked_to: Option<usize>,
 }
 
 impl Input {
+    pub fn gate_on(&self) -> bool {
+        self.gate.threshold_raw > 0
+    }
+
+    pub fn gate_threshold_db(&self) -> f64 {
+        threshold_db(self.gate.threshold_raw)
+    }
+
     pub fn gain_db(&self) -> f64 {
         gain_db(self.gain_raw)
     }
@@ -210,19 +256,18 @@ pub struct Output {
     pub hpf: Xover,
     pub lpf: Xover,
     pub peq: [Band; BANDS],
-    /// Compressore/limitatore: rapporto (0 = 1:1, cioè spento; 15 = limitatore) e soglia.
-    pub comp_ratio: u8,
-    pub comp_threshold_db: f64,
+    pub comp: Comp,
     pub gain_raw: u16,
     pub invert: bool,
     pub delay_samples: u16,
+    pub muted: bool,
     /// Uscite del gruppo collegato di cui questa è la prima (bit 0 = uscita 1), 0 se non lo è.
     pub link_mask: u8,
     /// Prima uscita del gruppo (indice da 0) se questa ne segue un'altra.
     pub linked_to: Option<usize>,
 }
 
-/// Le regolazioni di un'uscita che ACT può cambiare.
+/// Le regolazioni di un'uscita che si cambiano da `act-engine dsp --out`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutSettings {
     pub delay_samples: u16,
@@ -272,7 +317,11 @@ impl Output {
     }
 
     pub fn compressor_on(&self) -> bool {
-        self.comp_ratio != 0
+        self.comp.ratio != 0
+    }
+
+    pub fn comp_threshold_db(&self) -> f64 {
+        threshold_db(self.comp.threshold_raw)
     }
 }
 
@@ -292,8 +341,17 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).trim_end_matches(['\0', ' ']).to_string()
 }
 
+/// Prima del gruppo che comprende `k`, se non è `k` stesso.
+fn master(masks: &[u8; 4], k: usize) -> Option<usize> {
+    if masks[k] != 0 {
+        return None;
+    }
+    (0..4).find(|&m| m != k && masks[m] >> k & 1 == 1 && masks[m] >> m & 1 == 1)
+}
+
 impl Config {
-    pub fn parse(img: &[u8]) -> Result<Config, String> {
+    /// `pro`: immagine di un Mini Pro ([`is_pro`]).
+    pub fn parse(img: &[u8], pro: bool) -> Result<Config, String> {
         if img.len() < IMAGE_LEN {
             return Err(t!(
                 "configurazione di {} byte invece di {IMAGE_LEN}",
@@ -308,21 +366,30 @@ impl Config {
             )
             .into());
         }
+        let muted = |side: usize, k: usize| img[MUTE_AT[side]] >> k & 1 == 1;
+        let in_block = |k: usize| &img[INPUT_AT + INPUT_LEN * k..][..INPUT_LEN];
+        let in_masks: [u8; 4] = std::array::from_fn(|k| in_block(k)[22] & 0x0f);
         let inputs = (0..4)
             .map(|k| {
-                let b = &img[INPUT_AT + INPUT_LEN * k..][..INPUT_LEN];
+                let b = in_block(k);
                 Input {
                     name: text(&b[0..8]),
                     gain_raw: u16_at(b, 18),
                     invert: b[20] != 0,
-                    gate_threshold_db: u16_at(b, 16) as f64 / 2.0 - 90.0,
+                    gate: Gate {
+                        attack_raw: u16_at(b, 10),
+                        release_raw: u16_at(b, 12),
+                        hold_raw: u16_at(b, 14),
+                        threshold_raw: u16_at(b, 16),
+                    },
+                    muted: muted(0, k),
+                    link_mask: in_masks[k],
+                    linked_to: master(&in_masks, k),
                 }
             })
             .collect();
         let block = |k: usize| &img[OUTPUT_AT + OUTPUT_LEN * k..][..OUTPUT_LEN];
-        let link_mask = |k: usize| block(k)[72] & 0x0f;
-        // prima uscita del gruppo che comprende k (se non è k stessa)
-        let master = |k: usize| (0..4).find(|&m| m != k && link_mask(m) >> k & 1 == 1 && link_mask(m) >> m & 1 == 1);
+        let out_masks: [u8; 4] = std::array::from_fn(|k| block(k)[72] & 0x0f);
         let mut outputs = Vec::new();
         for k in 0..4 {
             let b = block(k);
@@ -333,8 +400,8 @@ impl Config {
                     k + 1
                 ))
             };
-            let linked_to = if link_mask(k) == 0 { master(k) } else { None };
-            let mask = img[PEQ_BYPASS_AT + linked_to.unwrap_or(k)];
+            let linked_to = master(&out_masks, k);
+            let mask = img[bypass_at(k, pro)];
             let peq = std::array::from_fn(|j| {
                 let o = 16 + 6 * j;
                 Band {
@@ -357,12 +424,18 @@ impl Config {
                     slope: slope(b[15])?,
                 },
                 peq,
-                comp_ratio: b[58],
-                comp_threshold_db: u16_at(b, 64) as f64 / 2.0 - 90.0,
+                comp: Comp {
+                    ratio: b[58],
+                    knee: b[59],
+                    attack_raw: u16_at(b, 60),
+                    release_raw: u16_at(b, 62),
+                    threshold_raw: u16_at(b, 64),
+                },
                 gain_raw: u16_at(b, 66),
                 invert: b[68] != 0,
                 delay_samples: u16_at(b, 70),
-                link_mask: link_mask(k),
+                muted: muted(1, k),
+                link_mask: out_masks[k],
                 linked_to,
             });
         }

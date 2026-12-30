@@ -6,9 +6,7 @@
 use crate::args;
 use act_core::grid;
 use act_core::lingua::Testo;
-use act_core::subfit::{
-    Eval, SubCaps, SubFitOpts, SubState, SubWarning, XoFamily, XoFilter, input_from_points, sub_fit,
-};
+use act_core::subfit::{Eval, SubCaps, SubFitOpts, SubState, SubWarning, XoFilter, input_from_points, sub_fit};
 use act_core::{t, tr};
 use act_extdsp::proto::{gain_db, gain_raw};
 use act_extdsp::{Output, Slope, State};
@@ -55,34 +53,17 @@ const HELP: Testo = Testo(
   --max-delay longest sub delay to try (ms, default 20)",
 );
 
-fn family(s: Slope) -> Option<(XoFamily, u8)> {
-    use XoFamily::*;
-    Some(match s {
-        Slope::Bypass => return None,
-        Slope::Bw6 => (Butterworth, 1),
-        Slope::Bl6 => (Bessel, 1),
-        Slope::Bw12 => (Butterworth, 2),
-        Slope::Bl12 => (Bessel, 2),
-        Slope::Lr12 => (LinkwitzRiley, 2),
-        Slope::Bw18 => (Butterworth, 3),
-        Slope::Bl18 => (Bessel, 3),
-        Slope::Bw24 => (Butterworth, 4),
-        Slope::Bl24 => (Bessel, 4),
-        Slope::Lr24 => (LinkwitzRiley, 4),
-    })
-}
-
 /// Pendenza del t.racks per un filtro.
 fn slope_of(x: &XoFilter) -> Option<Slope> {
     Slope::ALL
         .iter()
         .copied()
-        .find(|s| family(*s) == Some((x.family, x.order)))
+        .find(|s| s.family() == Some((x.family, x.order)))
 }
 
 /// Stato del sub da un'uscita del DSP.
 fn state_of(o: &Output) -> SubState {
-    let xo = |x: &act_extdsp::Xover| family(x.slope).and_then(|(f, n)| XoFilter::new(f, n, x.hz()));
+    let xo = |x: &act_extdsp::Xover| x.slope.family().and_then(|(f, n)| XoFilter::new(f, n, x.hz()));
     SubState {
         gain_db: gain_db(o.gain_raw),
         delay_ms: o.delay_samples as f64 / 48.0,

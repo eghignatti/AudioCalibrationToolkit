@@ -282,7 +282,7 @@ struct App {
 /// verifica prima dello scatto), `ACT_SHOT_DO=misura|rumore|engine`, `ACT_SHOT_SAVE=file.actk` (salva
 /// prima dello scatto), `ACT_SHOT_AB=b` (attiva l'ultima variante), `ACT_SHOT_DEL=1` (conferma di
 /// eliminazione), `ACT_SHOT_VARIANTS=curva[:eq[:misure]],…`, `ACT_SHOT_SIZE=LxA` (finestra, in punti),
-/// `ACT_SHOT_THEME=chiaro|scuro`, `ACT_SHOT_MOUSE=x,y[:clic|doppio|destro];…` (mouse finto prima dello
+/// `ACT_SHOT_THEME=chiaro|scuro`, `ACT_SHOT_MOUSE=x,y[:clic|doppio|destro|giu|su|fondo];…` (mouse finto prima dello
 /// scatto, un passo dopo l'altro, in punti; l'ultimo resta fermo lì: si vedono popup e menu).
 struct Shot {
     path: String,
